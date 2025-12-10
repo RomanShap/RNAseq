@@ -274,7 +274,12 @@ split_event_types <- function(df) {
 #' @param df Data frame of splicing events.
 #' @return A list with elements `all`, `pos` and `neg`.
 split_by_direction <- function(df) {
-  dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
+  # dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
+  dpsi_col <- intersect(
+    c("E.dPsi.", "E[dPsi]", "dPsi", "DeltaPSI"),
+    names(df)
+  )
+
   if (length(dpsi_col) == 0) {
     warning("No dPSI column detected; returning only 'all' subset")
     return(list(all = df, pos = df[0, ], neg = df[0, ]))
@@ -297,8 +302,17 @@ split_by_direction <- function(df) {
 #' @param df Data frame of filtered splicing events.
 #' @return A one‑row tibble of summary metrics.
 compute_splicing_metrics <- function(df) {
-  dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
-  mv_col <- intersect(c("MV.dPsi._at_0.95", "MV"), names(df))
+  # dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
+  # mv_col <- intersect(c("MV.dPsi._at_0.95", "MV"), names(df))
+  dpsi_col <- intersect(
+    c("E.dPsi.", "E[dPsi]", "dPsi", "DeltaPSI"),
+    names(df)
+  )
+  mv_col <- intersect(
+    c("MV.dPsi._at_0.95", "MV[dPsi]_at_0.95", "MV"),
+    names(df)
+  )
+
   n_total <- nrow(df)
   n_pos <- if (length(dpsi_col) > 0) sum(df[[dpsi_col[1]]] > 0, na.rm = TRUE) else NA_integer_
   n_neg <- if (length(dpsi_col) > 0) sum(df[[dpsi_col[1]]] < 0, na.rm = TRUE) else NA_integer_

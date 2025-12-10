@@ -51,29 +51,45 @@ for (cond in names(filtered_tables)) {
 summary_df <- dplyr::bind_rows(summary_list)
 
 ## Save split tables ----------------------------------------------------------
-splits_rds <- file.path(step_output, "event_splits.rds")
-saveRDS(event_splits, splits_rds)
-summary_tsv <- file.path(step_output, "event_type_summary.tsv")
-readr::write_tsv(summary_df, summary_tsv)
-message(sprintf("Saved event splits to %s and summary to %s", splits_rds, summary_tsv))
-
-## Plot event type distribution per condition ---------------------------------
 plot_path <- file.path(step_output, "event_type_distribution.png")
 library(ggplot2)
+
 dist_data <- summary_df %>%
-  tidyr::pivot_longer(cols = c(all, pos, neg), names_to = "direction", values_to = "count")
+  tidyr::pivot_longer(
+    cols      = c(all, pos, neg),
+    names_to  = "direction",
+    values_to = "count"
+  ) %>%
+  dplyr::mutate(
+    # explicit order of KOs as rows
+    condition = factor(condition, levels = c("EWSR1", "FUS", "TAF")),
+    # explicit order of directions as columns: all | pos | neg
+    direction = factor(direction, levels = c("all", "pos", "neg"))
+  )
 
 p <- ggplot(dist_data, aes(x = event_type, y = count, fill = direction)) +
-  geom_bar(stat = "identity", position = position_dodge()) +
-  facet_wrap(~ condition, scales = "free_y") +
-  labs(title = "Distribution of splicing event types by direction",
-       x = "Event type", y = "Number of events") +
-  scale_fill_brewer(palette = "Set1") +
+  geom_col() +
+  facet_grid(condition ~ direction) +  # rows = KO, columns = all/pos/neg
+  labs(
+    title = "Distribution of splicing event types by direction",
+    x = "Event type",
+    y = "Number of events"
+  ) +
+  scale_fill_manual(
+    values = c(
+      all = "#00A651",   # all  = green
+      pos = "#FFD700",   # pos  = yellow
+      neg = "#1E90FF"    # neg  = blue
+    ),
+    name = "direction"
+  ) +
   theme_minimal() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text  = element_text(face = "bold")
+  )
 
-ggsave(plot_path, p, width = 8, height = 4 + 0.5 * length(unique(summary_df$condition)))
-message(sprintf("Event type distribution plot saved to %s", plot_path))
+ggsave(plot_path, p, width = 10, height = 6)
 
 ## Return splits to global environment ----------------------------------------
 assign("EVENT_SPLITS", event_splits, envir = .GlobalEnv)

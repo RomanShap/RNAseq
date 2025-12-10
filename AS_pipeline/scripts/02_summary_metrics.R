@@ -40,8 +40,17 @@ mv_values <- c()
 dpsi_values <- c()
 for (cond in names(filtered_tables)) {
   df <- filtered_tables[[cond]]
-  mv_col <- intersect(c("MV.dPsi._at_0.95", "MV"), names(df))
-  dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
+  # mv_col <- intersect(c("MV.dPsi._at_0.95", "MV"), names(df))
+  # dpsi_col <- intersect(c("E.dPsi.", "dPsi", "DeltaPSI"), names(df))
+  mv_col <- intersect(
+    c("MV.dPsi._at_0.95", "MV[dPsi]_at_0.95", "MV"),
+    names(df)
+  )
+  dpsi_col <- intersect(
+    c("E.dPsi.", "E[dPsi]", "dPsi", "DeltaPSI"),
+    names(df)
+  )
+
   if (length(mv_col) > 0) mv_values <- c(mv_values, df[[mv_col[1]]])
   if (length(dpsi_col) > 0) dpsi_values <- c(dpsi_values, df[[dpsi_col[1]]])
 }

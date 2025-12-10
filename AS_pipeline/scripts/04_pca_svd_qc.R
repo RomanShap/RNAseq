@@ -126,26 +126,92 @@ for (etype in event_types) {
   # Save PCA object
   pca_rds_path <- file.path(step_output, sprintf("PCA_%s.rds", etype))
   saveRDS(pca_res, pca_rds_path)
-  # Compute SVD if enabled
+  
+    ## Compute SVD if enabled ----------------------------------------------------
   if (isTRUE(cfg$pca$svd$enabled)) {
-    svd_res <- compute_svd(mat,
-                           subtract_pc1 = isTRUE(cfg$pca$svd$subtract_pc1),
-                           max_components = cfg$pca$svd$max_components)
-    # Scree plot
-    svd_df <- data.frame(Component = seq_along(svd_res$var_explained),
-                         VarianceExplained = svd_res$var_explained)
+    svd_res <- compute_svd(
+      mat,
+      subtract_pc1   = isTRUE(cfg$pca$svd$subtract_pc1),
+      max_components = cfg$pca$svd$max_components
+    )
+
+    ## 1) Scree plot (neutral fill, no orange) ---------------------------------
+    svd_df <- data.frame(
+      Component         = seq_along(svd_res$var_explained),
+      VarianceExplained = svd_res$var_explained
+    )
+
     svd_plot <- ggplot(svd_df, aes(x = Component, y = VarianceExplained)) +
-      geom_col(fill = "darkorange") +
+      geom_col(fill = "grey60") +
       geom_line(group = 1) +
       geom_point() +
-      labs(title = sprintf("SVD Scree (%s)", etype), x = "Component", y = "Variance Explained") +
+      labs(
+        title = sprintf("SVD Scree (%s)", etype),
+        x     = "Component",
+        y     = "Variance explained"
+      ) +
       theme_minimal()
+
     svd_plot_path <- file.path(step_output, sprintf("SVD_scree_%s.png", etype))
     ggsave(svd_plot_path, svd_plot, width = 6, height = 4)
-    # Save SVD object
+
+    ## 2) Sample scores for all components -------------------------------------
+
+    # One row per sample, columns = SVD components.
+    sample_scores <- data.frame(
+      Sample    = colnames(mat),
+      svd_res$u,
+      Condition = sample_info[colnames(mat), "condition"],
+      stringsAsFactors = FALSE
+    )
+
+    # Name component columns as PC1, PC2, ...
+    n_comp <- ncol(svd_res$u)
+    comp_names <- paste0("PC", seq_len(n_comp))
+    colnames(sample_scores)[seq_len(n_comp) + 1L] <- comp_names
+
+    # Ensure Condition is a factor with consistent ordering
+    sample_scores$Condition <- factor(
+      sample_scores$Condition,
+      levels = unique(sample_info$condition)
+    )
+
+    # Store in svd_res for downstream plotting with utils
+    svd_res$sample_scores <- sample_scores
+
+    ## 3) Mean ± SD plots for chosen components --------------------------------
+    # If components_to_plot is not specified, plot all available components.
+    comps_to_plot <- cfg$pca$svd$components_to_plot
+    if (is.null(comps_to_plot)) {
+      comps_to_plot <- seq_len(n_comp)
+    }
+    # Defensive: drop components that do not exist
+    comps_to_plot <- comps_to_plot[comps_to_plot <= n_comp]
+
+    for (comp in comps_to_plot) {
+      title_comp <- sprintf("Mean of PC%d by Condition (%s)", comp, etype)
+
+      p_comp <- plot_svd_component_means(
+        svd_result = svd_res,
+        component  = comp,
+        palette    = cfg$colors,
+        title      = title_comp
+      )
+
+      outfile_comp <- file.path(
+        step_output,
+        sprintf("SVD_PC%d_means_%s.png", comp, etype)
+      )
+      ggsave(outfile_comp, p_comp, width = 6, height = 5)
+    }
+
+    ## 4) Save SVD object ------------------------------------------------------
     svd_rds_path <- file.path(step_output, sprintf("SVD_%s.rds", etype))
     saveRDS(svd_res, svd_rds_path)
   }
+
+
 }
 
 message("Step 04 completed")
+stop("Step 04 completed")
