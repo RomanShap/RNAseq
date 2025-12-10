@@ -46,11 +46,25 @@ for (etype in event_types) {
     # Build binary membership matrix
     mat <- build_event_membership_matrix(term_sets)
     go_membership[[etype]][[dirn]] <- mat
-    # Plot UpSet for GO terms
+    # # Plot UpSet for GO terms
+    # plot_title <- sprintf("GO term overlaps (%s, %s)", etype, dirn)
+    # plot_path <- file.path(step_output, sprintf("GO_UpSet_%s_%s.png", etype, dirn))
+    # # Use wrapper directly for terms; pass colours if available
+    # plot_event_upset(mat, title = plot_title, output_path = plot_path, colors = cfg$colors)
+        # Plot UpSet for GO terms using canonical helper from shared/99_utils.R
     plot_title <- sprintf("GO term overlaps (%s, %s)", etype, dirn)
     plot_path <- file.path(step_output, sprintf("GO_UpSet_%s_%s.png", etype, dirn))
-    # Use wrapper directly for terms; pass colours if available
-    plot_event_upset(mat, title = plot_title, output_path = plot_path, colors = cfg$colors)
+
+    # Keep only membership columns; TERM is the identifier column
+    bm <- mat[, -1, drop = FALSE]
+
+    plot_upset_complex(
+      bm         = bm,
+      outfile    = plot_path,
+      title      = plot_title,
+      set_colors = cfg$colors
+    )
+
   }
 }
 

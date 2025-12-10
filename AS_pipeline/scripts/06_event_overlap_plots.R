@@ -44,9 +44,23 @@ for (etype in event_types) {
     mat <- build_event_membership_matrix(event_sets)
     membership_matrices[[etype]][[dirn]] <- mat
     # Plot UpSet
+    # plot_title <- sprintf("Splicing event overlaps (%s, %s)", etype, dirn)
+    # plot_path <- file.path(step_output, sprintf("UpSet_%s_%s.png", etype, dirn))
+    # plot_event_upset(mat, title = plot_title, output_path = plot_path, colors = cfg$colors)
+        # Plot UpSet using canonical helper from shared/99_utils.R
     plot_title <- sprintf("Splicing event overlaps (%s, %s)", etype, dirn)
     plot_path <- file.path(step_output, sprintf("UpSet_%s_%s.png", etype, dirn))
-    plot_event_upset(mat, title = plot_title, output_path = plot_path, colors = cfg$colors)
+
+    # Keep only membership columns; EVENT is the identifier column
+    bm <- mat[, -1, drop = FALSE]
+
+    plot_upset_complex(
+      bm         = bm,
+      outfile    = plot_path,
+      title      = plot_title,
+      set_colors = cfg$colors
+    )
+
   }
 }
 
