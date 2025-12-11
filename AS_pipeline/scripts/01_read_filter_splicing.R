@@ -62,7 +62,6 @@ if (isTRUE(cfg$splicing_filter$expressed_only)) {
   }
 }
 
-
 ## Apply filtering to each condition ------------------------------------------
 filtered_tables <- list()
 for (cond in names(tables)) {
@@ -82,94 +81,76 @@ for (cond in names(tables)) {
   readr::write_tsv(filtered, out_tsv)
   message(sprintf("Written filtered events for %s to %s", cond, out_tsv))
 }
-# print(head(filtered_tables))
-stop("test after filtering")
+
 ## Save combined filtered tables as RDS ---------------------------------------
 filtered_rds_path <- file.path(step_output, "filtered_splicing_tables.rds")
 saveRDS(filtered_tables, filtered_rds_path)
 message(sprintf("Saved filtered tables to %s", filtered_rds_path))
 
 ## Build combined PSI matrix ---------------------------------------------------
-# Extract PSI columns for each condition and sample.  We attempt to match
-# columns to sample IDs defined in cfg$sets.  If multiple columns match a
-# sample ID the first match is used.  Columns are renamed to the sample ID
-# for consistency.  Missing samples result in all NA values.
-# psi_mats <- list()
-# for (cond in names(filtered_tables)) {
-#   df <- filtered_tables[[cond]]
-#   cond_samples <- sample_sets[[cond]]
-#   # Determine candidate PSI columns (matching sample IDs)
-#   selected_cols <- list()
-#   for (sid in cond_samples) {
-#     matches <- grep(paste0("^", sid), names(df), value = TRUE)
-#     if (length(matches) == 0) {
-#       # Try to find columns ending with sample ID
-#       matches <- grep(paste0(sid, "$") , names(df), value = TRUE)
-#     }
-#     if (length(matches) > 0) {
-#       selected_cols[[sid]] <- matches[1]
-#     } else {
-#       warning(sprintf("No PSI column found for sample %s in condition %s", sid, cond))
-#     }
-#   }
-#   # Construct a data frame with EVENT and PSI values for matched samples
-#   sub_df <- df %>%
-#     dplyr::select(EVENT, all_of(unlist(selected_cols)))
-#   # Rename columns to sample IDs
-#   colnames(sub_df) <- c("EVENT", names(selected_cols))
-#   psi_mats[[cond]] <- sub_df
-# }
+# We build a PSI matrix using the global inclusion table. Rows are events,
+# columns are all samples listed in cfg$sets.
+# If cfg$pca$filter is TRUE, we restrict rows to events that passed filtering
+# in at least one condition (event_union).
+# If cfg$pca$filter is FALSE, we keep all events from the inclusion table.
 
-# # Merge PSI matrices by EVENT
-# psi_join <- purrr::reduce(psi_mats, function(x, y) {
-#   full_join(x, y, by = "EVENT")
-# })
+# All sample IDs across all conditions
+all_samples <- unique(unlist(sample_sets, use.names = FALSE))
 
-# # Create matrix with EVENTS as row names and samples as columns
-# psi_matrix <- psi_join %>% arrange(EVENT)
-# event_ids <- psi_matrix$EVENT
-# psi_matrix <- psi_matrix %>% dplyr::select(-EVENT)
-# psi_mat <- as.matrix(psi_matrix)
-# rownames(psi_mat) <- event_ids
+print(head(all_samples))
 
-# # Save PSI matrix
-# psi_rds_path <- file.path(step_output, "filtered_psi_matrix.rds")
-# saveRDS(psi_mat, psi_rds_path)
-# message(sprintf("Saved filtered PSI matrix to %s", psi_rds_path))
+# Decide which rows (events) to keep for the PCA/SVD PSI matrix
+if (isTRUE(cfg$pca$filter)) {
+  message("Filtering PSI matrix to events that passed splicing filters in at least one condition")
 
-## Build combined PSI matrix ---------------------------------------------------
-# We build a PSI matrix using the global inclusion table, restricted to
-# events that passed filtering in at least one condition. Columns correspond
-# to all samples listed in cfg$sets.
+  event_union <- unique(unlist(lapply(filtered_tables, function(x) x$EVENT)))
+  event_union <- event_union[!is.na(event_union)]
 
-# Union of events retained in any condition
-event_union <- unique(unlist(lapply(filtered_tables, function(x) x$EVENT)))
-event_union <- event_union[!is.na(event_union)]
+  if (!length(event_union)) {
+    warning("No events passed filtering in any condition; PSI matrix will be empty.")
+    df_psi <- inclusion_df[0, , drop = FALSE]
+  } else {
+    df_psi <- inclusion_df %>%
+      dplyr::filter(EVENT %in% event_union)
+  }
+} else {
+  message("Building PSI matrix from full inclusion table (no event filtering for PCA)")
+  df_psi <- inclusion_df
+}
 
-if (!length(event_union)) {
-  warning("No events passed filtering in any condition; PSI matrix will be empty.")
+# If there are no rows after the above selection, return an empty matrix
+if (!nrow(df_psi)) {
   psi_mat <- matrix(nrow = 0, ncol = 0)
 } else {
-  # Subset inclusion table to retained events
-  df_psi <- inclusion_df %>%
-    dplyr::filter(EVENT %in% event_union)
+  # For each sample ID, pick the corresponding PSI column (exclude -Q quality cols)
+selected_cols <- list()
+for (sid in all_samples) {
 
-  # All sample IDs across all conditions
-  all_samples <- unique(unlist(sample_sets, use.names = FALSE))
+  # 1) Prefer columns that END with the sample ID (e.g. SHSY5Y_EWSR1KO_1)
+  matches <- grep(paste0(sid, "$"), names(df_psi), value = TRUE)
 
-  # For each sample ID, pick the first matching PSI column
-  selected_cols <- list()
-  for (sid in all_samples) {
-    matches <- grep(paste0("^", sid), names(df_psi), value = TRUE)
-    if (!length(matches)) {
-      matches <- grep(paste0(sid, "$"), names(df_psi), value = TRUE)
-    }
-    if (length(matches)) {
-      selected_cols[[sid]] <- matches[1L]
-    } else {
-      warning(sprintf("No PSI column found for sample %s", sid))
-    }
+  # 2) Drop any quality columns just in case (defensive)
+  matches <- matches[!grepl("-Q$", matches)]
+
+  # 3) Optional: if still nothing, fall back to "contains sid", excluding -Q
+  if (!length(matches)) {
+    matches <- grep(sid, names(df_psi), value = TRUE)
+    matches <- matches[!grepl("-Q$", matches)]
   }
+
+  if (length(matches) > 1L) {
+    warning(sprintf(
+      "Multiple PSI columns matched sample %s (%s); using first.",
+      sid, paste(matches, collapse = ", ")
+    ))
+  }
+
+  if (length(matches)) {
+    selected_cols[[sid]] <- matches[1L]
+  } else {
+    warning(sprintf("No PSI column found for sample %s", sid))
+  }
+}
 
   if (!length(selected_cols)) {
     warning("No PSI columns matched any sample IDs; PSI matrix will be empty.")
@@ -192,9 +173,9 @@ psi_rds_path <- file.path(step_output, "filtered_psi_matrix.rds")
 saveRDS(psi_mat, psi_rds_path)
 message(sprintf("Saved filtered PSI matrix to %s", psi_rds_path))
 
-
 ## Return objects to global environment for subsequent steps --------------------
 assign("FILTERED_EVENTS", filtered_tables, envir = .GlobalEnv)
 assign("PSI_MATRIX", psi_mat, envir = .GlobalEnv)
 message("Step 01 completed")
+
 # stop("test stop after 01")
