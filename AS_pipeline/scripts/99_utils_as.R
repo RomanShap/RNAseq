@@ -110,14 +110,14 @@ read_vast_inclusion_table <- function(vast_dir) {
 #' Filter splicing events by MV and ΔPSI thresholds and expression status.
 #'
 #' Each event table is expected to contain at least the following columns:
-#' * `MV.dPsi._at_0.95` – the multi‑variate ΔPSI threshold at 95% confidence.
-#' * `E.dPsi.` or `dPsi` – the observed ΔPSI.
+#' * `MV[dPsi]_at_0.95` – the multi‑variate ΔPSI threshold at 95% confidence.
+#' * `E[dPsi]` or `dPsi` – the observed ΔPSI.
 #' * `EVENT` – the event identifier (e.g. HsaEX001234).
 #' * Gene identifier (`GeneName` or `GENEID`).
 #' Additional columns holding per‑sample PSI values are allowed and will be
 #' retained.  Events are kept if they meet all of the following criteria:
-#' 1. `MV.dPsi._at_0.95 >= mv_threshold` (if the column exists).
-#' 2. `abs(E.dPsi. or dPsi) >= dpsi_threshold` (if the column exists).
+#' 1. `MV[dPsi]_at_0.95 >= mv_threshold` (if the column exists).
+#' 2. `abs(E[dPsi] or dPsi) >= dpsi_threshold` (if the column exists).
 #' 3. At least `min_valid_calls` replicate PSI values are non‑NA.
 #' 4. If `expressed_only` is TRUE and `expressed_genes` is supplied, the event's
 #'    gene must be present in `expressed_genes`.
@@ -148,7 +148,7 @@ filter_splicing_events <- function(df,
   ## 1) Detect dPSI and MV columns -------------------------------------------
 
   # dPSI column (e.g. "E[dPsi]")
-  dpsi_cols <- grep("dPsi", names(df), value = TRUE, ignore.case = TRUE)
+  dpsi_cols <- grep("E[dPsi]", names(df), value = TRUE, ignore.case = TRUE)
   if (!length(dpsi_cols)) {
     warning("No dPSI column detected; skipping ΔPSI filtering")
     dpsi_col <- NULL

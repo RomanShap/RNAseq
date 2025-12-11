@@ -24,25 +24,6 @@ tables <- read_vast_tools_tables(vast_dir, sample_sets)
 # Global inclusion table (PSI per sample) for building the PSI matrix
 inclusion_df <- read_vast_inclusion_table(vast_dir)
 
-
-## Load expressed gene list (optional) ----------------------------------------
-# expressed_genes <- NULL
-# if (isTRUE(cfg$splicing_filter$expressed_only)) {
-#   expr_file <- cfg$expression_counts
-#   if (!is.null(expr_file) && file.exists(expr_file)) {
-#     message(sprintf("Loading expressed genes from %s", expr_file))
-#     expr_obj <- readRDS(expr_file)
-#     if (is.matrix(expr_obj) || is.data.frame(expr_obj)) {
-#       expressed_genes <- rownames(expr_obj)
-#     } else if (is.list(expr_obj) && !is.null(names(expr_obj))) {
-#       expressed_genes <- names(expr_obj)
-#     } else {
-#       stop("expression_counts file must be a matrix/data.frame with row names or a named object")
-#     }
-#   } else {
-#     warning("expressed_only is TRUE but expression_counts file is missing; skipping expression filter")
-#   }
-# }
 ## Load expressed gene list based on bimodal distribuition from DE pipeline ----------------------------------------
 expressed_genes <- NULL
 if (isTRUE(cfg$splicing_filter$expressed_only)) {
@@ -83,12 +64,13 @@ if (isTRUE(cfg$splicing_filter$expressed_only)) {
 
 
 print(length(expressed_genes))
-# stop("test")
 
 ## Apply filtering to each condition ------------------------------------------
 filtered_tables <- list()
 for (cond in names(tables)) {
   df <- tables[[cond]]
+  print(head(df))
+  stop("test stop before filtering")
   message(sprintf("Filtering splicing events for %s", cond))
   filtered <- filter_splicing_events(
     df,
