@@ -63,14 +63,10 @@ if (isTRUE(cfg$splicing_filter$expressed_only)) {
 }
 
 
-print(length(expressed_genes))
-
 ## Apply filtering to each condition ------------------------------------------
 filtered_tables <- list()
 for (cond in names(tables)) {
   df <- tables[[cond]]
-  print(head(df))
-  stop("test stop before filtering")
   message(sprintf("Filtering splicing events for %s", cond))
   filtered <- filter_splicing_events(
     df,
@@ -86,7 +82,8 @@ for (cond in names(tables)) {
   readr::write_tsv(filtered, out_tsv)
   message(sprintf("Written filtered events for %s to %s", cond, out_tsv))
 }
-print(head(filtered_tables))
+# print(head(filtered_tables))
+stop("test after filtering")
 ## Save combined filtered tables as RDS ---------------------------------------
 filtered_rds_path <- file.path(step_output, "filtered_splicing_tables.rds")
 saveRDS(filtered_tables, filtered_rds_path)

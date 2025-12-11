@@ -139,7 +139,6 @@ filter_splicing_events <- function(df,
   # Minimal filter tailored to VAST diff_*.tab format:
   #   GENE, EVENT, <KO_sample>, <WT_sample>, E[dPsi], MV[dPsi]_at_0.95
   # plus possibly a few extra columns.
-
   n <- nrow(df)
   if (!n) {
     return(df)
@@ -148,14 +147,13 @@ filter_splicing_events <- function(df,
   ## 1) Detect dPSI and MV columns -------------------------------------------
 
   # dPSI column (e.g. "E[dPsi]")
-  dpsi_cols <- grep("E[dPsi]", names(df), value = TRUE, ignore.case = TRUE)
+  dpsi_cols <- grep("dPsi", names(df), value = TRUE, ignore.case = TRUE)
   if (!length(dpsi_cols)) {
     warning("No dPSI column detected; skipping ΔPSI filtering")
     dpsi_col <- NULL
   } else {
     dpsi_col <- dpsi_cols[1L]
   }
-
   # MV column (e.g. "MV[dPsi]_at_0.95")
   mv_cols <- grep("^MV", names(df), value = TRUE, ignore.case = TRUE)
   if (!length(mv_cols)) {
@@ -185,7 +183,13 @@ filter_splicing_events <- function(df,
     }
     keep_expr <- df[[gene_col]] %in% expressed_genes
   }
-
+  message("Total genes in table: ", length(unique(df[[gene_col]])))
+  message("Genes after expression filter: ", length(unique(df[[gene_col]][keep_expr])))
+  message(sprintf(
+    "Expression filter: keeping %d out of %d events",
+    sum(keep_expr), n
+  ))
+  
   ## 4) dPSI and MV filters ---------------------------------------------------
 
   if (is.null(dpsi_col)) {
