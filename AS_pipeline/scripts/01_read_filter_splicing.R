@@ -97,8 +97,6 @@ message(sprintf("Saved filtered tables to %s", filtered_rds_path))
 # All sample IDs across all conditions
 all_samples <- unique(unlist(sample_sets, use.names = FALSE))
 
-print(head(all_samples))
-
 # Decide which rows (events) to keep for the PCA/SVD PSI matrix
 if (isTRUE(cfg$pca$filter)) {
   message("Filtering PSI matrix to events that passed splicing filters in at least one condition")
