@@ -16,43 +16,16 @@ suppressMessages(lapply(suppressed_pkgs, function(pkg) {
   library(pkg, character.only = TRUE)
 }))
 
-# ## read_vast_tools_tables ------------------------------------------------------
-# #' Read VAST‑TOOLS splicing tables for each condition.
-# #'
-# #' This function expects that `vast_tools_dir` contains one subdirectory per
-# #' condition (matching the names of `sets` in the configuration).  Each
-# #' subdirectory should include at least one TSV file containing splicing
-# #' metrics (e.g. `inclusion_levels.tsv` or `MVs_scores.tsv`).  If multiple TSV
-# #' files are present the one with `inclusion` in the name is selected.  The
-# #' function reads all tables into a named list of data frames.
-# #'
-# #' @param vast_dir Character.  Path to the directory with VAST‑TOOLS results.
-# #' @param sets A named list where names are conditions and values are sample IDs.
-# #' @return A named list of data frames keyed by condition.
-# read_vast_tools_tables <- function(vast_dir, sets) {
-#   cond_names <- names(sets)
-#   tables <- map(cond_names, function(cond) {
-#     cond_dir <- file.path(vast_dir, cond)
-#     if (!dir.exists(cond_dir)) {
-#       stop(sprintf("Condition directory not found: %s", cond_dir))
-#     }
-#     tsv_files <- list.files(cond_dir, pattern = "\\.tsv$", full.names = TRUE)
-#     if (length(tsv_files) == 0) {
-#       stop(sprintf("No TSV files found in %s", cond_dir))
-#     }
-#     # Choose a file containing 'inclusion' if available; otherwise take the first
-#     file <- tsv_files[1]
-#     incl_files <- grep("inclusion", basename(tsv_files), value = TRUE, ignore.case = TRUE)
-#     if (length(incl_files) > 0) {
-#       file <- file.path(cond_dir, incl_files[1])
-#     }
-#     message(sprintf("Reading VAST‑TOOLS table for %s: %s", cond, file))
-#     df <- suppressMessages(readr::read_tsv(file, col_types = cols()))
-#     return(df)
-#   })
-#   names(tables) <- cond_names
-#   return(tables)
-# }
+## read_vast_tools_tables ------------------------------------------------------
+#' Read VAST‑TOOLS splicing tables for each condition.
+#'
+#' This function expects that `vast_tools_dir` contains one diff_*.tab file per set containing differential 
+#' splicing metrics. And one INCLUSION*.tab file with global PSI values per sample. The
+#' function reads all tables into a named list of data frames.
+#'
+#' @param vast_dir Character.  Path to the directory with VAST‑TOOLS results.
+#' @param sets A named list where names are conditions and values are sample IDs.
+#' @return A named list of data frames keyed by condition.
 read_vast_tools_tables <- function(vast_dir, sets) {
   # Read VAST-TOOLS diff_*.tab tables for each KO condition.
   # We assume files such as:
