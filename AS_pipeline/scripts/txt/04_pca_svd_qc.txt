@@ -37,115 +37,157 @@ sample_info <- data.frame(
 )
 rownames(sample_info) <- sample_info$sample
 
-## Helper to compute PCA -------------------------------------------------------
-compute_pca <- function(mat) {
-  # Replace NA values with row medians
-  mat_clean <- mat
-  na_idx <- which(is.na(mat_clean), arr.ind = TRUE)
-  if (length(na_idx) > 0) {
-    for (i in seq_len(nrow(mat_clean))) {
-      row_vals <- mat_clean[i, ]
-      row_med <- median(row_vals, na.rm = TRUE)
-      row_vals[is.na(row_vals)] <- row_med
-      mat_clean[i, ] <- row_vals
-    }
-  }
-  # Transpose so that samples are rows and events are columns
-  mat_t <- t(mat_clean)
-  pca_res <- prcomp(mat_t, center = TRUE, scale. = TRUE)
-  return(pca_res)
-}
-
-## Helper to compute SVD -------------------------------------------------------
-compute_svd <- function(mat, subtract_pc1 = FALSE, max_components = 6) {
-  # Replace NAs as for PCA
-  mat_clean <- mat
-  if (any(is.na(mat_clean))) {
-    for (i in seq_len(nrow(mat_clean))) {
-      row_vals <- mat_clean[i, ]
-      row_med <- median(row_vals, na.rm = TRUE)
-      row_vals[is.na(row_vals)] <- row_med
-      mat_clean[i, ] <- row_vals
-    }
-  }
-  # Transpose: samples as rows
-  mat_t <- t(mat_clean)
-  # Optionally subtract PC1 component
-  if (isTRUE(subtract_pc1)) {
-    # Compute PCA to get PC1 loadings
-    pca_res <- prcomp(mat_t, center = TRUE, scale. = TRUE)
-    pc1_scores <- pca_res$x[, 1]
-    pc1_loadings <- pca_res$rotation[, 1]
-    # Subtract PC1 contribution
-    mat_resid <- mat_t - outer(pc1_scores, pc1_loadings)
-    mat_centered <- scale(mat_resid, center = TRUE, scale = TRUE)
-    svd_res <- svd(mat_centered)
-  } else {
-    mat_centered <- scale(mat_t, center = TRUE, scale = TRUE)
-    svd_res <- svd(mat_centered)
-  }
-  # Compute variance explained
-  svals <- svd_res$d
-  var_explained <- svals^2 / sum(svals^2)
-  # Keep up to max_components
-  comps <- seq_len(min(length(svals), max_components))
-  result <- list(
-    d = svals[comps],
-    u = svd_res$u[, comps, drop = FALSE],
-    v = svd_res$v[, comps, drop = FALSE],
-    var_explained = var_explained[comps]
-  )
-  return(result)
-}
-
 ## Loop over event types -------------------------------------------------------
 event_types <- c("EX", "INT", "ALTA", "ALTD")
+
 for (etype in event_types) {
   message(sprintf("Processing event type: %s", etype))
+  
   # Select events belonging to this type based on EVENT prefix
   event_idx <- grepl(etype, rownames(psi_mat))
   mat <- psi_mat[event_idx, , drop = FALSE]
-  # Skip if not enough data
-  if (nrow(mat) < 2 || ncol(mat) < 2) {
+  
+  # Basic check: enough rows/columns
+  if (nrow(mat) < 2L || ncol(mat) < 2L) {
     warning(sprintf("Skipping PCA/SVD for %s: too few events or samples", etype))
     next
   }
-  # Compute PCA
-  pca_res <- compute_pca(mat)
-  # PC1 vs PC2 plot
-  scores <- data.frame(pca_res$x[, 1:2])
-  scores$sample <- rownames(pca_res$x)
-  scores$condition <- sample_info[scores$sample, "condition"]
-  p <- ggplot(scores, aes(x = PC1, y = PC2, colour = condition)) +
-    geom_point(size = 3) +
-    labs(title = sprintf("PCA of PSI values (%s)", etype), x = "PC1", y = "PC2") +
-    scale_colour_manual(values = cfg$colors) +
-    theme_minimal()
-  pca_plot_path <- file.path(step_output, sprintf("PCA_%s_PC1_PC2.png", etype))
-  ggsave(pca_plot_path, p, width = 6, height = 4)
-  # Save PCA object
-  pca_rds_path <- file.path(step_output, sprintf("PCA_%s.rds", etype))
-  saveRDS(pca_res, pca_rds_path)
-  # Compute SVD if enabled
+  
+  # ---------------------------------------------------------------------------
+  # Clean the matrix BEFORE feeding it to generic helpers:
+  #  - remove events with zero/NA variance across samples
+  #  - drop all-NA rows
+  #  - impute remaining NAs with row medians
+  # ---------------------------------------------------------------------------
+  
+  row_var <- apply(mat, 1L, var, na.rm = TRUE)
+  keep    <- is.finite(row_var) & (row_var > 0)
+  
+  if (!any(keep) || sum(keep) < 2L) {
+    warning(sprintf(
+      "Skipping PCA/SVD for %s: not enough variable events after variance filter",
+      etype
+    ))
+    next
+  }
+  
+  mat <- mat[keep, , drop = FALSE]
+  
+  # Impute any remaining NAs with row medians (event-wise)
+  if (anyNA(mat)) {
+    for (i in seq_len(nrow(mat))) {
+      row_vals <- mat[i, ]
+      if (all(is.na(row_vals))) {
+        next  # fully NA rows should not exist after 'keep', but stay defensive
+      }
+      row_med <- median(row_vals, na.rm = TRUE)
+      row_vals[is.na(row_vals)] <- row_med
+      mat[i, ] <- row_vals
+    }
+  }
+  
+  # ---------------------------------------------------------------------------
+  # PCA using generalized helper pca_from_counts()
+  # ---------------------------------------------------------------------------
+  pca_res <- tryCatch(
+    {
+      pca_from_counts(
+        counts        = mat,
+        sample_info   = sample_info,
+        log_transform = FALSE,       # PSI values, no log on this side
+        pseudocount   = 1,
+        n_top_var     = cfg$pca$n_top_var  # can be NULL -> all variable events
+      )
+    },
+    error = function(e) {
+      warning(sprintf(
+        "Skipping PCA for %s due to error in pca_from_counts: %s",
+        etype, conditionMessage(e)
+      ))
+      NULL
+    }
+  )
+  
+  if (!is.null(pca_res)) {
+    # Use shared plotting helper to keep style consistent across pipelines
+    p_pca <- plot_pca_scores(
+      pca_result       = pca_res,
+      title            = sprintf("PCA of PSI values (%s)", etype),
+      group_colors     = cfg$colors,
+      label_replicates = TRUE
+    )
+    
+    pca_plot_path <- file.path(step_output, sprintf("PCA_%s_PC1_PC2.png", etype))
+    ggsave(pca_plot_path, p_pca, width = 6, height = 4)
+    
+    pca_rds_path <- file.path(step_output, sprintf("PCA_%s.rds", etype))
+    saveRDS(pca_res, pca_rds_path)
+  }
+  
+  # ---------------------------------------------------------------------------
+  # SVD using generalized helper run_svd()
+  # ---------------------------------------------------------------------------
   if (isTRUE(cfg$pca$svd$enabled)) {
-    svd_res <- compute_svd(mat,
-                           subtract_pc1 = isTRUE(cfg$pca$svd$subtract_pc1),
-                           max_components = cfg$pca$svd$max_components)
-    # Scree plot
-    svd_df <- data.frame(Component = seq_along(svd_res$var_explained),
-                         VarianceExplained = svd_res$var_explained)
-    svd_plot <- ggplot(svd_df, aes(x = Component, y = VarianceExplained)) +
-      geom_col(fill = "darkorange") +
-      geom_line(group = 1) +
-      geom_point() +
-      labs(title = sprintf("SVD Scree (%s)", etype), x = "Component", y = "Variance Explained") +
-      theme_minimal()
-    svd_plot_path <- file.path(step_output, sprintf("SVD_scree_%s.png", etype))
-    ggsave(svd_plot_path, svd_plot, width = 6, height = 4)
-    # Save SVD object
-    svd_rds_path <- file.path(step_output, sprintf("SVD_%s.rds", etype))
-    saveRDS(svd_res, svd_rds_path)
+    svd_res <- tryCatch(
+      {
+        run_svd(
+          counts             = mat,
+          sample_info        = sample_info,
+          log_pseudocount    = 1,    # log2(PSI + 1)
+          quantile_normalise = FALSE, # PSI, not raw counts
+          subtract_pc1       = isTRUE(cfg$pca$svd$subtract_pc1)
+        )
+      },
+      error = function(e) {
+        warning(sprintf(
+          "Skipping SVD for %s due to error in run_svd: %s",
+          etype, conditionMessage(e)
+        ))
+        NULL
+      }
+    )
+    
+    if (!is.null(svd_res)) {
+      # 1) Scree plot
+      svd_scree_plot <- plot_svd_scree(
+        variance_df = svd_res$variance_full,
+        title       = sprintf("SVD scree (%s)", etype)
+      )
+      
+      svd_plot_path <- file.path(step_output, sprintf("SVD_scree_%s.png", etype))
+      ggsave(svd_plot_path, svd_scree_plot, width = 6, height = 4)
+      
+      # 2) Mean ± SD plots per condition for selected components
+      comps_to_plot <- cfg$pca$svd$components_to_plot
+      
+      if (is.null(comps_to_plot)) {
+        comp_cols <- grep("^PC", colnames(svd_res$sample_scores), value = TRUE)
+        comps_to_plot <- seq_along(comp_cols)
+      } else {
+        max_pc <- length(grep("^PC", colnames(svd_res$sample_scores)))
+        comps_to_plot <- comps_to_plot[comps_to_plot <= max_pc]
+      }
+      
+      for (comp in comps_to_plot) {
+        p_comp <- plot_svd_component_means(
+          svd_result = svd_res,
+          component  = comp,
+          palette    = cfg$colors,
+          title      = sprintf("Mean of PC%d by Condition (%s)", comp, etype)
+        )
+        
+        outfile_comp <- file.path(
+          step_output,
+          sprintf("SVD_PC%d_means_%s.png", comp, etype)
+        )
+        ggsave(outfile_comp, p_comp, width = 6, height = 5)
+      }
+      
+      svd_rds_path <- file.path(step_output, sprintf("SVD_%s.rds", etype))
+      saveRDS(svd_res, svd_rds_path)
+    }
   }
 }
 
 message("Step 04 completed")
+# stop("Step 04 completed")

@@ -16,43 +16,16 @@ suppressMessages(lapply(suppressed_pkgs, function(pkg) {
   library(pkg, character.only = TRUE)
 }))
 
-# ## read_vast_tools_tables ------------------------------------------------------
-# #' Read VAST‑TOOLS splicing tables for each condition.
-# #'
-# #' This function expects that `vast_tools_dir` contains one subdirectory per
-# #' condition (matching the names of `sets` in the configuration).  Each
-# #' subdirectory should include at least one TSV file containing splicing
-# #' metrics (e.g. `inclusion_levels.tsv` or `MVs_scores.tsv`).  If multiple TSV
-# #' files are present the one with `inclusion` in the name is selected.  The
-# #' function reads all tables into a named list of data frames.
-# #'
-# #' @param vast_dir Character.  Path to the directory with VAST‑TOOLS results.
-# #' @param sets A named list where names are conditions and values are sample IDs.
-# #' @return A named list of data frames keyed by condition.
-# read_vast_tools_tables <- function(vast_dir, sets) {
-#   cond_names <- names(sets)
-#   tables <- map(cond_names, function(cond) {
-#     cond_dir <- file.path(vast_dir, cond)
-#     if (!dir.exists(cond_dir)) {
-#       stop(sprintf("Condition directory not found: %s", cond_dir))
-#     }
-#     tsv_files <- list.files(cond_dir, pattern = "\\.tsv$", full.names = TRUE)
-#     if (length(tsv_files) == 0) {
-#       stop(sprintf("No TSV files found in %s", cond_dir))
-#     }
-#     # Choose a file containing 'inclusion' if available; otherwise take the first
-#     file <- tsv_files[1]
-#     incl_files <- grep("inclusion", basename(tsv_files), value = TRUE, ignore.case = TRUE)
-#     if (length(incl_files) > 0) {
-#       file <- file.path(cond_dir, incl_files[1])
-#     }
-#     message(sprintf("Reading VAST‑TOOLS table for %s: %s", cond, file))
-#     df <- suppressMessages(readr::read_tsv(file, col_types = cols()))
-#     return(df)
-#   })
-#   names(tables) <- cond_names
-#   return(tables)
-# }
+## read_vast_tools_tables ------------------------------------------------------
+#' Read VAST‑TOOLS splicing tables for each condition.
+#'
+#' This function expects that `vast_tools_dir` contains one diff_*.tab file per set containing differential 
+#' splicing metrics. And one INCLUSION*.tab file with global PSI values per sample. The
+#' function reads all tables into a named list of data frames.
+#'
+#' @param vast_dir Character.  Path to the directory with VAST‑TOOLS results.
+#' @param sets A named list where names are conditions and values are sample IDs.
+#' @return A named list of data frames keyed by condition.
 read_vast_tools_tables <- function(vast_dir, sets) {
   # Read VAST-TOOLS diff_*.tab tables for each KO condition.
   # We assume files such as:
@@ -137,14 +110,14 @@ read_vast_inclusion_table <- function(vast_dir) {
 #' Filter splicing events by MV and ΔPSI thresholds and expression status.
 #'
 #' Each event table is expected to contain at least the following columns:
-#' * `MV.dPsi._at_0.95` – the multi‑variate ΔPSI threshold at 95% confidence.
-#' * `E.dPsi.` or `dPsi` – the observed ΔPSI.
+#' * `MV[dPsi]_at_0.95` – the multi‑variate ΔPSI threshold at 95% confidence.
+#' * `E[dPsi]` or `dPsi` – the observed ΔPSI.
 #' * `EVENT` – the event identifier (e.g. HsaEX001234).
 #' * Gene identifier (`GeneName` or `GENEID`).
 #' Additional columns holding per‑sample PSI values are allowed and will be
 #' retained.  Events are kept if they meet all of the following criteria:
-#' 1. `MV.dPsi._at_0.95 >= mv_threshold` (if the column exists).
-#' 2. `abs(E.dPsi. or dPsi) >= dpsi_threshold` (if the column exists).
+#' 1. `MV[dPsi]_at_0.95 >= mv_threshold` (if the column exists).
+#' 2. `abs(E[dPsi] or dPsi) >= dpsi_threshold` (if the column exists).
 #' 3. At least `min_valid_calls` replicate PSI values are non‑NA.
 #' 4. If `expressed_only` is TRUE and `expressed_genes` is supplied, the event's
 #'    gene must be present in `expressed_genes`.
@@ -166,7 +139,6 @@ filter_splicing_events <- function(df,
   # Minimal filter tailored to VAST diff_*.tab format:
   #   GENE, EVENT, <KO_sample>, <WT_sample>, E[dPsi], MV[dPsi]_at_0.95
   # plus possibly a few extra columns.
-
   n <- nrow(df)
   if (!n) {
     return(df)
@@ -182,7 +154,6 @@ filter_splicing_events <- function(df,
   } else {
     dpsi_col <- dpsi_cols[1L]
   }
-
   # MV column (e.g. "MV[dPsi]_at_0.95")
   mv_cols <- grep("^MV", names(df), value = TRUE, ignore.case = TRUE)
   if (!length(mv_cols)) {
@@ -212,7 +183,13 @@ filter_splicing_events <- function(df,
     }
     keep_expr <- df[[gene_col]] %in% expressed_genes
   }
-
+  message("Total genes in table: ", length(unique(df[[gene_col]])))
+  message("Genes after expression filter: ", length(unique(df[[gene_col]][keep_expr])))
+  message(sprintf(
+    "Expression filter: keeping %d out of %d events",
+    sum(keep_expr), n
+  ))
+  
   ## 4) dPSI and MV filters ---------------------------------------------------
 
   if (is.null(dpsi_col)) {

@@ -77,9 +77,9 @@ p <- ggplot(dist_data, aes(x = event_type, y = count, fill = direction)) +
   ) +
   scale_fill_manual(
     values = c(
-      all = "#00A651",   # all  = green
-      pos = "#FFD700",   # pos  = yellow
-      neg = "#1E90FF"    # neg  = blue
+      all = "#4CAF50",   # all  = green
+      pos = "#FFC107",   # pos  = yellow
+      neg = "#1E88E5"    # neg  = blue
     ),
     name = "direction"
   ) +
@@ -94,3 +94,4 @@ ggsave(plot_path, p, width = 10, height = 6)
 ## Return splits to global environment ----------------------------------------
 assign("EVENT_SPLITS", event_splits, envir = .GlobalEnv)
 message("Step 03 completed")
+# stop("03_split_by_event_type.R execution finished")
