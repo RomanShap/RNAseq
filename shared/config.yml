@@ -1,0 +1,276 @@
+project_roots:
+  de: "/hdd/home/roman/FETseq/RNAseq_output/DE_output"
+  as: "/hdd/home/roman/FETseq/RNAseq_output/AS_output"
+  utr3: "/hdd/home/roman/FETseq/RNAseq_output/3utr_output"
+  ismara: "/hdd/home/roman/FETseq/RNAseq_output/ismara_output"
+
+pipeline_roots:
+  de: "/hdd/home/roman/RNAseq_publish/DE_pipeline"
+  as: "/hdd/home/roman/RNAseq_publish/AS_pipeline"
+  utr3: "/hdd/home/roman/RNAseq_publish/UTR3_pipeline"
+  ismara: "/hdd/home/roman/RNAseq_publish/ISMARA_pipeline"
+
+output_root: "/hdd/home/roman/FETseq/RNAseq_output"
+outputs:
+  de: "DE_output"
+  as: "AS_output"
+  utr3: "3utr_output"
+  ismara: "ismara_output"
+
+rbp_file: "/hdd/home/roman/FETseq/Resourses/RNA_binding_proteins.csv"
+
+conditions:
+  # Canonical display names for KO conditions and control
+  display:
+    - "FUS"
+    - "EWS"
+    - "TAF"
+    - "WT"
+  # Default plotting/order for KO conditions
+  order:
+    - "FUS"
+    - "EWS"
+    - "TAF"
+  # Map raw sample/group labels to canonical display names
+  mapping:
+    FUSKO: "FUS"
+    FUS: "FUS"
+    EWSR1KO: "EWS"
+    EWSR1: "EWS"
+    TAF15KO: "TAF"
+    TAF: "TAF"
+    WT: "WT"
+
+colors:
+  FUS:   "#009E73"
+  EWS:   "#d53031"
+  TAF:   "#0072B2"
+  WT:    "#ABABAB"
+
+de:
+  project_root: "/hdd/home/roman/FETseq/DE_output_cursor"
+  pipeline_root: "/hdd/home/roman/RNAseq_publish/DE_pipeline"
+  output_dir: "output"
+  kallisto_dir: "/hdd/home/roman/FETseq/KallistoBootstrap"
+  rds_dir: "resources/rds"
+
+  sets:
+    EWS:  [EWSR1KO_1, EWSR1KO_2, EWSR1KO_3]
+    FUS:  [FUSKO_1,   FUSKO_2,   FUSKO_3]
+    TAF:  [TAF15KO_1, TAF15KO_2, TAF15KO_3]
+    WT:   [WT_1,      WT_2,      WT_3]
+
+  de:
+    lfc: 1
+    padj: 0.05
+    q_value: 0.2
+    reference: "WT"
+
+  go:
+    ontology: "ALL"
+    simplify_cutoff: 0.6
+    count_min: 10
+    count_max: 500
+    top_n: 5
+
+  cache:
+    tx2gene: "tx2gene_hsapiens.rds"
+
+  msigdb_c5: "msigdb_C5_hs_symbol.rds"
+
+  pca:
+    enabled: true
+    counts_source: "kallisto_raw"
+    n_top_var: null
+    svd:
+      enabled: true
+      subtract_pc1: true
+      max_components: 6
+    hclust:
+      enabled: true
+      n_pcs: 5
+      dist_method: "euclidean"
+      hclust_method: "complete"
+
+  fgsea:
+    nperm: 10000
+    top_n: 10
+    padj_max: 0.05
+    abs_nes_min: 0.0
+    max_pathways: 10
+
+as:
+  project_root: "/hdd/home/roman/FETseq/Alternative_splicing_pipeline_cursor_output2"
+  pipeline_root: "/hdd/home/roman/RNAseq_publish/AS_pipeline"
+  vast_tools_dir: "/hdd/home/roman/FETseq/vast_tools_results"
+
+  expression_counts: "/hdd/home/roman/FETseq/Differential_expression/output/02_deseq/filtered_counts_matrix.rds"
+
+  sets:
+    EWS:  [EWSR1KO_1, EWSR1KO_2, EWSR1KO_3]
+    FUS:  [FUSKO_1,   FUSKO_2,   FUSKO_3]
+    TAF:  [TAF15KO_1, TAF15KO_2, TAF15KO_3]
+    WT:   [WT_1,      WT_2,      WT_3]
+
+  splicing_filter:
+    enable_mv_dpsi: true
+    mv_threshold: 0.1
+    dpsi_threshold: 0.0
+    min_valid_calls: 2
+    enable_expression_all_groups: true
+
+  expression_filter:
+    expr_min_count: 1
+    expr_min_reps: 3
+
+  pca:
+    enabled: true
+    counts_source: "kallisto_raw"
+    n_top_var: null
+    restrict_to_filtered_events: false
+    enable_expression_all_groups: true
+    svd:
+      enabled: true
+      subtract_pc1: true
+      max_components: 6
+      components_to_plot: null
+    hclust:
+      enabled: true
+      n_pcs: 5
+      dist_method: "euclidean"
+      hclust_method: "complete"
+
+  go:
+    ontology: "ALL"
+    simplify_cutoff: 0.6
+    count_min: 5
+    count_max: 500
+    top_n: 5
+    plot_directions: ["all"]
+    event_type_colors:
+      EX: "#F8766D"
+      INT: "#7CAE00"
+      ALTA: "#00BFC4"
+      ALTD: "#C77CFF"
+
+  fgsea:
+    nperm: 10000
+    top_n: 10
+    padj_max: 0.05
+    abs_nes_min: 0.0
+    max_pathways: 10
+
+  de_as_overlap:
+    enabled: true
+    de_results_rds: "/hdd/home/roman/FETseq/Differential_expression/output/02_deseq/DE_results_list.rds"
+    de_padj_max: 0.05
+    de_abs_lfc_min: 1
+    de_gene_col: "symbol"
+    map_ensembl_to_symbol: true
+    plot_venn: true
+
+utr3:
+  project_root: "/hdd/home/roman/FETseq/3UTR_pipeline_cursor_output2"
+  pipeline_root: "/hdd/home/roman/RNAseq_publish/UTR3_pipeline"
+
+  input_dirs:
+    may16: "/hdd/home/roman/FETseq/3UTR/may16"
+
+  input_files:
+    pairs_table: "table_of_pairs.csv"
+
+  expression_counts_rds: "/hdd/home/roman/FETseq/DE_output_cursor/output/02_deseq/filtered_counts_matrix.rds"
+
+  conditions:
+    sets:
+      EWSR1KO: [SHSY5Y_EWSR1KO_1, SHSY5Y_EWSR1KO_2, SHSY5Y_EWSR1KO_3]
+      FUSKO:   [SHSY5Y_FUSKO_1,   SHSY5Y_FUSKO_2,   SHSY5Y_FUSKO_3]
+      TAF15KO: [SHSY5Y_TAF15KO_1, SHSY5Y_TAF15KO_2, SHSY5Y_TAF15KO_3]
+      WT:      [SHSY5Y_WT_1,      SHSY5Y_WT_2,      SHSY5Y_WT_3]
+    table_prefix:
+      EWSR1KO: "EWSR1KO"
+      FUSKO:   "FUSKO"
+      TAF15KO: "TAF15KO"
+      WT:      "WT"
+
+  pca:
+    enabled: true
+    log_transform: true
+    n_top_var: null
+    outlier_filter:
+      enabled: true
+      samples: ["SHSY5Y_WT_1"]
+
+  svd:
+    enabled: true
+    log_transform: false
+    quantile_normalise: true
+    subtract_pc1: true
+
+  stop_after_step: "08"
+
+  shift:
+    usage_metric: "PUD"
+    reference_condition: "WT"
+
+  zero_filter:
+    enabled: true
+    method: "bimodal"
+    max_sd: 5
+    apply_to: "both"
+    plot: true
+    max_rud: 10
+
+  go:
+    ontology: "ALL"
+    simplify_cutoff: 0.6
+    count_min: 5
+    count_max: 500
+    top_n: 5
+
+ismara:
+  project_root: "/hdd/home/roman/FETseq/ISMARA_pipeline_cursor_output"
+  pipeline_root: "/hdd/home/roman/RNAseq_publish/ISMARA_pipeline"
+
+  ismara:
+    activity_table: "/hdd/home/roman/FETseq/ISMARA/averaged_report/activity_table"
+    delta_table: "/hdd/home/roman/FETseq/ISMARA/averaged_report/delta_table"
+    wt_condition: "WT"
+    z_threshold: 1.5
+
+  pca:
+    enabled: true
+    n_top_var: "all"
+
+  svd:
+    enabled: true
+    quantile_normalise: false
+    subtract_pc1: false
+    max_components: 5
+
+  go:
+    ismara_tsv: "/hdd/home/roman/FETseq/ISMARA/GO_ISMARA_parsed.tsv"
+    ontology: "ALL"
+    padj: 0.05
+    q_value: 0.2
+    simplify_cutoff: 0.5
+    count_min: 5
+    count_max: 500
+    top_n: 5
+    go_with_genes:
+      FUS:    "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/FUS/GO_ISMARA_parsed_FUS_with_genes.tsv"
+      EWSR1:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/EWSR1/GO_ISMARA_parsed_EWSR1_with_genes.tsv"
+      TAF15:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/TAF15/GO_ISMARA_parsed_TAF15_with_genes.tsv"
+    targets_dirs:
+      FUS:    "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/FUS/targets_0.0"
+      EWSR1:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/EWSR1/targets_0.0"
+      TAF15:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/TAF15/targets_0.0"
+    de_files:
+      FUS:    "/hdd/home/roman/FETseq/RNAseq_output/DE_output/output/02_deseq/DE_FUS_vs_WT.xlsx"
+      EWS:    "/hdd/home/roman/FETseq/RNAseq_output/DE_output/output/02_deseq/DE_EWS_vs_WT.xlsx"
+      TAF:    "/hdd/home/roman/FETseq/RNAseq_output/DE_output/output/02_deseq/DE_TAF_vs_WT.xlsx"
+    as_files:
+      FUS:    "/hdd/home/roman/FETseq/RNAseq_output/AS_output/output/01_filter/FUS_filtered_events.tsv"
+      EWS:    "/hdd/home/roman/FETseq/RNAseq_output/AS_output/output/01_filter/EWS_filtered_events.tsv"
+      TAF:    "/hdd/home/roman/FETseq/RNAseq_output/AS_output/output/01_filter/TAF_filtered_events.tsv"
+

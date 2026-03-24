@@ -1,8 +1,8 @@
 ## scripts/99_utils.R
-## Generic helpers used by the whole quantification pipeline.
+## Generic helpers used by all RNAseq_publish pipelines (DE, AS, 3'UTR, ISMARA).
 
 ## ----------------------------------------------------------------------
-## Directory helpers
+## Directory and config helpers
 ## ----------------------------------------------------------------------
 
 ensure_dir <- function(...) {
@@ -12,6 +12,113 @@ ensure_dir <- function(...) {
     message("Created directory: ", normalizePath(path, mustWork = FALSE))
   }
   path
+}
+
+## Resolve absolute or config-relative path
+resolve_path <- function(path, base_dir) {
+  if (is.null(path) || !nzchar(path)) {
+    return(NULL)
+  }
+  if (grepl("^(/|[A-Za-z]:)", path)) {
+    normalizePath(path, mustWork = FALSE)
+  } else {
+    normalizePath(file.path(base_dir, path), mustWork = FALSE)
+  }
+}
+
+## Initialize project_root: ensure cluster/config/logs/output exist and setwd()
+init_project_root <- function(project_root) {
+  required_root_dirs <- c("cluster", "config", "logs", "output")
+  dir_project_paths  <- file.path(project_root, required_root_dirs)
+  missing_project_dirs <- required_root_dirs[!dir.exists(dir_project_paths)]
+
+  if (length(missing_project_dirs) > 0L) {
+    for (d in missing_project_dirs) {
+      dir_to_create <- file.path(project_root, d)
+      dir.create(dir_to_create, recursive = TRUE, showWarnings = FALSE)
+    }
+
+    stop(
+      "Project root '", project_root,
+      "' was missing required subdirectories. ",
+      "The following directories were created: ",
+      paste(missing_project_dirs, collapse = ", "),
+      "\nPlease check them (especially 'config') and rerun."
+    )
+  }
+
+  setwd(project_root)
+  message("Project structure OK. Working directory set to: ", getwd())
+}
+
+## Load shared top-level config (RNAseq_publish/shared/config.yml)
+load_shared_config <- function(config_path = NULL) {
+  if (is.null(config_path) || !nzchar(config_path)) {
+    stop("Shared config path must be provided.")
+  }
+  if (!file.exists(config_path)) {
+    stop("Shared config file not found: ", config_path)
+  }
+  yaml::read_yaml(config_path)
+}
+
+## ----------------------------------------------------------------------
+## RBP helpers and generic enrichment
+## ----------------------------------------------------------------------
+
+load_rbp_genes <- function(rbp_file) {
+  if (is.null(rbp_file) || !nzchar(rbp_file)) {
+    stop("rbp_file path is NULL/empty in config.")
+  }
+  if (!file.exists(rbp_file)) {
+    stop("RBP file not found: ", rbp_file)
+  }
+  df <- readr::read_csv(rbp_file, show_col_types = FALSE)
+  genes <- unique(df[[1]])
+  genes <- genes[!is.na(genes) & nzchar(genes)]
+  as.character(genes)
+}
+
+format_p_value <- function(p) {
+  if (is.na(p)) return(NA_character_)
+  if (p < 0.001) {
+    sprintf("%.2e", p)
+  } else {
+    sprintf("%.4f", p)
+  }
+}
+
+hypergeom_enrichment <- function(n_in_set,
+                                 set_size,
+                                 total_successes,
+                                 total_population,
+                                 p_cutoff = 0.05) {
+  if (set_size <= 0 || total_population <= 0) {
+    return(list(
+      expected = NA_real_,
+      ratio = NA_real_,
+      p_value = NA_real_,
+      significant = FALSE
+    ))
+  }
+
+  expected <- (total_successes / total_population) * set_size
+  ratio <- if (!is.na(expected) && expected > 0) n_in_set / expected else NA_real_
+
+  p_val <- stats::phyper(
+    q = max(0, n_in_set - 1L),
+    m = total_successes,
+    n = total_population - total_successes,
+    k = set_size,
+    lower.tail = FALSE
+  )
+
+  list(
+    expected    = expected,
+    ratio       = ratio,
+    p_value     = p_val,
+    significant = is.finite(p_val) && !is.na(p_val) && p_val < p_cutoff
+  )
 }
 ## ----------------------------------------------------------------------
 ## Split title by multiple rows
@@ -46,6 +153,112 @@ wrap_title_once <- function(x, width = 45L) {
   part2 <- substr(x, split_pos + 1L, nchar(x))
   
   paste0(part1, "\n", part2)
+}
+
+## ----------------------------------------------------------------------
+## Condition helpers (canonical names and ordering)
+## ----------------------------------------------------------------------
+
+normalize_condition_names <- function(x, cfg_conditions) {
+  if (is.null(x)) return(x)
+  x_chr <- as.character(x)
+  mapping <- cfg_conditions$mapping
+  if (is.null(mapping)) return(x_chr)
+  mapped <- vapply(
+    x_chr,
+    function(v) {
+      if (!is.null(mapping[[v]])) mapping[[v]] else v
+    },
+    character(1)
+  )
+  mapped
+}
+
+condition_factor <- function(x, cfg_conditions, include_wt = TRUE) {
+  x_norm <- normalize_condition_names(x, cfg_conditions)
+  order_vec <- cfg_conditions$order
+  if (isTRUE(include_wt) && "WT" %in% cfg_conditions$display && !"WT" %in% order_vec) {
+    order_vec <- c(order_vec, "WT")
+  }
+  factor(x_norm, levels = order_vec)
+}
+
+## Build a color palette that maps both canonical AND raw condition names
+## to the same hex values. Canonical names come from cfg_shared$colors;
+## raw aliases (EWSR1KO, FUSKO, TAF15KO, ...) are derived from the mapping.
+build_color_palette <- function(cfg_shared) {
+  colors <- cfg_shared$colors
+  if (is.null(colors)) return(list())
+  mapping <- cfg_shared$conditions$mapping
+  if (!is.null(mapping)) {
+    for (raw_name in names(mapping)) {
+      canon <- mapping[[raw_name]]
+      if (!is.null(colors[[canon]]) && is.null(colors[[raw_name]])) {
+        colors[[raw_name]] <- colors[[canon]]
+      }
+    }
+  }
+  colors
+}
+
+## ----------------------------------------------------------------------
+## Generic presence matrix and plotting helpers
+## ----------------------------------------------------------------------
+
+build_presence_matrix_from_long <- function(df,
+                                            id_col = "gene_symbol",
+                                            condition_col = "condition") {
+  if (!all(c(id_col, condition_col) %in% names(df))) {
+    stop("Data frame must contain columns '", id_col, "' and '", condition_col, "'.")
+  }
+  df_sub <- df[, c(id_col, condition_col), drop = FALSE]
+  df_sub <- df_sub[!is.na(df_sub[[id_col]]) & !is.na(df_sub[[condition_col]]), , drop = FALSE]
+  if (!nrow(df_sub)) {
+    return(NULL)
+  }
+  df_sub$present <- 1L
+  wide <- tidyr::pivot_wider(
+    df_sub,
+    id_cols = dplyr::all_of(id_col),
+    names_from = dplyr::all_of(condition_col),
+    values_from = "present",
+    values_fill = list(present = 0L)
+  )
+  as.data.frame(wide)
+}
+
+plot_presence_heatmap <- function(df_long,
+                                  id_col = "gene_symbol",
+                                  condition_col = "condition",
+                                  present_col = "present",
+                                  title = NULL,
+                                  fill_high = "#d53031") {
+  if (!all(c(id_col, condition_col, present_col) %in% names(df_long))) {
+    stop("df_long must contain columns: ", id_col, ", ", condition_col, ", ", present_col)
+  }
+  ggplot2::ggplot(
+    df_long,
+    ggplot2::aes_string(x = condition_col, y = id_col, fill = present_col)
+  ) +
+    ggplot2::geom_tile(color = "grey90") +
+    ggplot2::scale_fill_gradient(
+      low = "white",
+      high = fill_high,
+      breaks = c(0, 1),
+      limits = c(0, 1),
+      name = "Present"
+    ) +
+    ggplot2::labs(
+      title = title,
+      x = "Condition",
+      y = NULL
+    ) +
+    ggplot2::theme_minimal(base_size = 10) +
+    ggplot2::theme(
+      axis.text.y = ggplot2::element_text(size = 6),
+      axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
+      panel.grid  = ggplot2::element_blank()
+    )
 }
 
 
@@ -339,9 +552,14 @@ prepare_pca_matrix <- function(counts,
     mat <- counts
   }
   
+  # Remove rows with any non-finite values (Inf, NaN, NA)
+  # This is critical because PCA cannot handle infinite or missing values
+  row_has_nonfinite <- apply(mat, 1L, function(x) any(!is.finite(x)))
+  mat <- mat[!row_has_nonfinite, , drop = FALSE]
+  
   # Remove genes with zero variance (cannot contribute to PCA)
   var_vec <- apply(mat, 1L, var, na.rm = TRUE)
-  keep <- var_vec > 0
+  keep <- is.finite(var_vec) & (var_vec > 0)
   mat <- mat[keep, , drop = FALSE]
   var_vec <- var_vec[keep]
   
@@ -407,55 +625,231 @@ pca_from_counts <- function(counts,
 }
 
 # Simple PC1 vs PC2 plot, with optional replicate labels.
+# plot_pca_scores <- function(pca_result,
+#                             title = "PCA on filtered counts",
+#                             group_colors = NULL,
+#                             label_replicates = TRUE) {
+#   scores   <- pca_result$scores
+#   var_expl <- pca_result$var_expl
+  
+#   # Derive a concise replicate label from sample names.
+#   # Example: "SHSY5Y_WT_1" -> "1".
+#   # If the pattern is not found, use the full sample name.
+#   rep_lab <- sub(".*_(\\d+)$", "\\1", scores$sample)
+#   # If nothing changed (no underscore/number at the end), fall back to sample name.
+#   no_match <- rep_lab == scores$sample
+#   rep_lab[no_match] <- scores$sample
+#   scores$replicate_label <- rep_lab
+  
+#   pc1_lab <- paste0("PC1 (", scales::percent(var_expl[1L]), ")")
+#   pc2_lab <- paste0("PC2 (", scales::percent(var_expl[2L]), ")")
+  
+#   p <- ggplot(scores, aes(x = PC1, y = PC2, color = group)) +
+#     geom_point(size = 3)
+  
+#   if (isTRUE(label_replicates)) {
+#     p <- p +
+#       geom_text(
+#         aes(label = replicate_label),
+#         vjust = -1.0,
+#         size  = 3
+#       )
+#   }
+  
+#   p <- p +
+#     labs(
+#       title = title,
+#       x     = pc1_lab,
+#       y     = pc2_lab,
+#       color = "Group"
+#     ) +
+#     theme_bw()
+  
+#   if (!is.null(group_colors)) {
+#     # Keep only colors for groups that actually appear
+#     used_groups <- levels(scores$group)
+#     vals <- group_colors[used_groups]
+#     p <- p + scale_color_manual(values = vals)
+#   }
+  
+#   p
+# }
 plot_pca_scores <- function(pca_result,
                             title = "PCA on filtered counts",
                             group_colors = NULL,
-                            label_replicates = TRUE) {
+                            label_replicates = TRUE,
+                            label_mode = c("replicate", "condition_replicate", "sample"),
+                            use_repel = TRUE) {
+  label_mode <- match.arg(label_mode)
+
   scores   <- pca_result$scores
   var_expl <- pca_result$var_expl
-  
-  # Derive a concise replicate label from sample names.
-  # Example: "SHSY5Y_WT_1" -> "1".
-  # If the pattern is not found, use the full sample name.
-  rep_lab <- sub(".*_(\\d+)$", "\\1", scores$sample)
-  # If nothing changed (no underscore/number at the end), fall back to sample name.
-  no_match <- rep_lab == scores$sample
-  rep_lab[no_match] <- scores$sample
+
+  # -------------------------------------------------------------------
+  # Derive replicate labels robustly:
+  #  1) If sample_info has a replicate-like column, use it.
+  #  2) Otherwise fall back to parsing trailing "_<digits>" from sample names.
+  # -------------------------------------------------------------------
+  rep_lab <- NULL
+
+  si <- pca_result$sample_info
+  if (!is.null(si) && is.data.frame(si) && nrow(si) > 0L) {
+    # common column names people use
+    rep_cols <- intersect(
+      c("replicate", "rep", "Replicate", "REP", "rep_id", "replicate_id"),
+      colnames(si)
+    )
+    if (length(rep_cols) >= 1L) {
+      # sample ids are rownames(si); scores$sample are sample ids
+      tmp <- si[scores$sample, rep_cols[1L], drop = TRUE]
+      tmp <- as.character(tmp)
+      if (any(!is.na(tmp) & nzchar(tmp))) {
+        rep_lab <- tmp
+      }
+    }
+  }
+
+  if (is.null(rep_lab)) {
+    rep_lab <- sub(".*_(\\d+)$", "\\1", scores$sample)
+    no_match <- rep_lab == scores$sample
+    rep_lab[no_match] <- scores$sample
+  }
+
   scores$replicate_label <- rep_lab
-  
+
+  # Optional combined label
+  if (label_mode == "condition_replicate") {
+    scores$point_label <- paste(scores$group, scores$replicate_label, sep = "_")
+  } else if (label_mode == "sample") {
+    scores$point_label <- scores$sample
+  } else {
+    scores$point_label <- scores$replicate_label
+  }
+
   pc1_lab <- paste0("PC1 (", scales::percent(var_expl[1L]), ")")
   pc2_lab <- paste0("PC2 (", scales::percent(var_expl[2L]), ")")
-  
-  p <- ggplot(scores, aes(x = PC1, y = PC2, color = group)) +
-    geom_point(size = 3)
-  
-  if (isTRUE(label_replicates)) {
-    p <- p +
-      geom_text(
-        aes(label = replicate_label),
-        vjust = -1.0,
-        size  = 3
-      )
-  }
-  
-  p <- p +
-    labs(
+
+  p <- ggplot2::ggplot(scores, ggplot2::aes(x = PC1, y = PC2, color = group)) +
+    ggplot2::geom_point(size = 8) +
+    ggplot2::labs(
       title = title,
       x     = pc1_lab,
       y     = pc2_lab,
       color = "Group"
     ) +
-    theme_bw()
-  
+    ggplot2::theme_bw() +
+    # Prevent labels from being cut off at the panel border
+    ggplot2::coord_cartesian(clip = "off") +
+    ggplot2::theme(
+      plot.margin = ggplot2::margin(t = 5.5, r = 25, b = 5.5, l = 5.5)
+    )
+
+  if (isTRUE(label_replicates)) {
+    if (isTRUE(use_repel) && requireNamespace("ggrepel", quietly = TRUE)) {
+      p <- p + ggrepel::geom_text_repel(
+        ggplot2::aes(label = point_label),
+        size = 3,
+        max.overlaps = Inf,
+        box.padding = 0.4,
+        point.padding = 0.2,
+        show.legend = FALSE
+      )
+    } else {
+      p <- p + ggplot2::geom_text(
+        ggplot2::aes(label = point_label),
+        vjust = -0.8,
+        size  = 3,
+        show.legend = FALSE
+      )
+    }
+  }
+
   if (!is.null(group_colors)) {
-    # Keep only colors for groups that actually appear
     used_groups <- levels(scores$group)
     vals <- group_colors[used_groups]
-    p <- p + scale_color_manual(values = vals)
+    p <- p + ggplot2::scale_color_manual(values = vals)
   }
-  
+
   p
 }
+
+plot_pca_variance_heatmap <- function(pca_results,
+                                      dataset_labels = NULL,
+                                      n_pc = 12,
+                                      digits = 1,
+                                      title = "PCA variance explained per dataset") {
+  # Accept either a single pca_result or a list of them
+  if (!is.list(pca_results) || (!is.null(pca_results$var_expl) && !is.null(pca_results$scores))) {
+    pca_results <- list(pca_results)
+  }
+
+  # Derive dataset labels
+  if (is.null(dataset_labels)) {
+    dataset_labels <- names(pca_results)
+    if (is.null(dataset_labels) || any(!nzchar(dataset_labels))) {
+      dataset_labels <- paste0("Dataset_", seq_along(pca_results))
+    }
+  }
+  if (length(dataset_labels) != length(pca_results)) {
+    stop("Length of dataset_labels must match length of pca_results.")
+  }
+
+  pcs <- paste0("PC", seq_len(n_pc))
+
+  # Build long data.frame: rows = datasets, cols = PCs
+  df_list <- lapply(seq_along(pca_results), function(i) {
+    ve <- pca_results[[i]]$var_expl
+    if (is.null(ve) || !is.numeric(ve)) {
+      stop("Each pca_result must contain a numeric 'var_expl' vector.")
+    }
+
+    ve_out <- rep(NA_real_, n_pc)
+    ve_out[seq_len(min(n_pc, length(ve)))] <- ve[seq_len(min(n_pc, length(ve)))]
+
+    data.frame(
+      dataset = dataset_labels[i],
+      PC      = factor(pcs, levels = pcs),
+      var_expl = ve_out,
+      stringsAsFactors = FALSE
+    )
+  })
+
+  df <- do.call(rbind, df_list)
+
+  # Keep the row order as provided (top-to-bottom)
+  df$dataset <- factor(df$dataset, levels = rev(dataset_labels))
+
+  df$label <- ifelse(
+    is.na(df$var_expl),
+    "",
+    sprintf(paste0("%.", digits, "f%%"), df$var_expl * 100)
+  )
+
+  ggplot2::ggplot(df, ggplot2::aes(x = PC, y = dataset, fill = var_expl)) +
+    ggplot2::geom_tile(color = "white", linewidth = 0.3) +
+    ggplot2::geom_text(ggplot2::aes(label = label), fontface = "bold", size = 6) +
+    ggplot2::scale_fill_gradient(
+      low = "white",
+      high = "orange",
+      limits = c(0, 1),
+      breaks = c(0, 0.25, 0.5, 0.75, 1),
+      labels = scales::percent_format(accuracy = 1),
+      na.value = "grey95",
+      name = "Variance\nexplained"
+    ) +
+    ggplot2::labs(title = title, x = NULL, y = NULL) +
+    ggplot2::theme_minimal(base_size = 18) +
+    ggplot2::theme(
+      panel.grid   = ggplot2::element_blank(),
+      axis.text.x  = ggplot2::element_text(size = 15),
+      axis.text.y  = ggplot2::element_text(size = 15),
+      plot.title   = ggplot2::element_text(face = "bold", size = 20),
+      legend.title = ggplot2::element_text(size = 15),
+      legend.text  = ggplot2::element_text(size = 9)
+    )
+
+}
+
 
 ## ============================================================================
 ## Sample hierarchical clustering from expression matrix (pre-PCA)
@@ -570,6 +964,7 @@ sample_hclust_from_pca <- function(pca_result,
 run_svd <- function(counts,
                               sample_info,
                               log_pseudocount      = 1,
+                              log_transform        = TRUE,
                               quantile_normalise   = TRUE,
                               subtract_pc1         = TRUE) {
   # Basic checks -------------------------------------------------------------
@@ -589,8 +984,12 @@ run_svd <- function(counts,
     stop("Not enough genes or samples for SVD.")
   }
   
-  # Step 1: log2(1 + counts) -----------------------------------------------
-  mat_log <- log2(counts + log_pseudocount)
+  # Step 1: log2(1 + counts) or use raw counts ------------------------------
+  if (isTRUE(log_transform)) {
+    mat_log <- log2(counts + log_pseudocount)
+  } else {
+    mat_log <- counts
+  }
   
   # Step 2: quantile normalisation across samples ---------------------------
   if (isTRUE(quantile_normalise)) {
@@ -655,9 +1054,13 @@ run_svd <- function(counts,
     Condition = sample_info$condition,
     stringsAsFactors = FALSE
   )
-  # Keep condition as factor in original order
-  sample_df$Condition <- factor(sample_df$Condition,
-                                levels = unique(sample_info$condition))
+  # Keep condition as factor in original order (preserve factor levels if set)
+  cond_lvl <- if (is.factor(sample_info$condition)) {
+    levels(sample_info$condition)
+  } else {
+    unique(sample_info$condition)
+  }
+  sample_df$Condition <- factor(sample_df$Condition, levels = cond_lvl)
   
   # Step 7: per-condition summary (mean ± SD per PC) ------------------------
   comp_cols <- grep("^PC", names(sample_df), value = TRUE)
@@ -688,47 +1091,141 @@ run_svd <- function(counts,
 }
 
 # Scree plot for SVD variance (works on the data.frame returned above)
+# Scree plot for SVD variance (bars only; light-blue style)
 plot_svd_scree <- function(variance_df,
-                           title = "Variance explained by SVD components") {
-  if (!all(c("Component", "ExplainedVariance") %in% names(variance_df))) {
-    stop("variance_df must contain 'Component' and 'ExplainedVariance' columns.")
+                           title = "Variance explained by SVD components",
+                           fill  = "lightblue2",
+                           alpha = 0.8,
+                           border_col = "white") {
+  if (!is.data.frame(variance_df)) {
+    stop("variance_df must be a data.frame.")
   }
-  
+
+  # Accept both common column namings
+  if ("VarianceExplained" %in% names(variance_df) &&
+      !"ExplainedVariance" %in% names(variance_df)) {
+    variance_df$ExplainedVariance <- variance_df$VarianceExplained
+  }
+
+  if (!all(c("Component", "ExplainedVariance") %in% names(variance_df))) {
+    stop("variance_df must contain 'Component' and 'ExplainedVariance' (or 'VarianceExplained').")
+  }
+
   ggplot2::ggplot(
     variance_df,
     ggplot2::aes(x = Component, y = ExplainedVariance)
   ) +
-    ggplot2::geom_bar(stat = "identity") +
+    ggplot2::geom_col(
+      fill  = fill,
+      alpha = alpha,
+      color = border_col
+    ) +
     ggplot2::labs(
       title = title,
-      x     = "Component",
-      y     = "Variance explained"
+      x     = "Principal Component",
+      y     = "Variance Explained"
     ) +
-    ggplot2::theme_minimal()
+    ggplot2::theme_minimal() +
+    ggplot2::theme(
+      panel.grid.major.x = ggplot2::element_blank(),
+      panel.grid.minor   = ggplot2::element_blank()
+    )
 }
 
-# Mean ± SD of a given PC by condition
+
+# # Mean ± SD of a given PC by condition
+# plot_svd_component_means <- function(svd_result,
+#                                      component = 1L,
+#                                      palette   = NULL,
+#                                      title     = NULL) {
+#   scores <- svd_result$sample_scores
+  
+#   comp_idx  <- as.integer(component)
+#   comp_name <- paste0("PC", comp_idx)
+  
+#   if (!comp_name %in% colnames(scores)) {
+#     stop("Component column not found in sample_scores: ", comp_name)
+#   }
+#   if (!"Condition" %in% colnames(scores)) {
+#     stop("'sample_scores' in svd_result must contain a 'Condition' column.")
+#   }
+  
+#   df <- scores[, c("Condition", comp_name)]
+#   colnames(df) <- c("Condition", "Score")
+  
+#   df$Condition <- factor(df$Condition, levels = unique(df$Condition))
+  
+#   summary_df <- df |>
+#     dplyr::group_by(Condition) |>
+#     dplyr::summarise(
+#       mean_score = mean(Score, na.rm = TRUE),
+#       sd_score   = stats::sd(Score, na.rm = TRUE),
+#       .groups    = "drop"
+#     )
+  
+#   if (is.null(title)) {
+#     title <- sprintf("Mean of %s by Condition", comp_name)
+#   }
+#   y_lab <- sprintf("Component %s Value", comp_name)
+  
+#   p <- ggplot2::ggplot(
+#     summary_df,
+#     ggplot2::aes(x = Condition, y = mean_score, color = Condition)
+#   ) +
+#     ggplot2::geom_point(size = 3) +
+#     ggplot2::geom_errorbar(
+#       ggplot2::aes(
+#         ymin = mean_score - sd_score,
+#         ymax = mean_score + sd_score
+#       ),
+#       width = 0.15
+#     ) +
+#     ggplot2::labs(
+#       title = title,
+#       x     = "Condition",
+#       y     = y_lab,
+#       color = "Condition"
+#     ) +
+#     ggplot2::theme_bw()
+  
+#   if (!is.null(palette)) {
+#     p <- p + ggplot2::scale_color_manual(values = palette)
+#   }
+  
+#   p
+# }
 plot_svd_component_means <- function(svd_result,
                                      component = 1L,
                                      palette   = NULL,
-                                     title     = NULL) {
+                                     title     = NULL,
+                                     point_size = 4,
+                                     errorbar_width = 0.22,
+                                     errorbar_linewidth = 1.0,
+                                     base_size = 16,
+                                     title_size = 20,
+                                     axis_title_size = 15,
+                                     axis_text_size = 13,
+                                     legend_title_size = 15,
+                                     legend_text_size = 13) {
   scores <- svd_result$sample_scores
-  
+
   comp_idx  <- as.integer(component)
   comp_name <- paste0("PC", comp_idx)
-  
+
   if (!comp_name %in% colnames(scores)) {
     stop("Component column not found in sample_scores: ", comp_name)
   }
   if (!"Condition" %in% colnames(scores)) {
     stop("'sample_scores' in svd_result must contain a 'Condition' column.")
   }
-  
+
   df <- scores[, c("Condition", comp_name)]
   colnames(df) <- c("Condition", "Score")
-  
-  df$Condition <- factor(df$Condition, levels = unique(df$Condition))
-  
+
+  if (!is.factor(df$Condition)) {
+    df$Condition <- factor(df$Condition, levels = unique(df$Condition))
+  }
+
   summary_df <- df |>
     dplyr::group_by(Condition) |>
     dplyr::summarise(
@@ -736,23 +1233,24 @@ plot_svd_component_means <- function(svd_result,
       sd_score   = stats::sd(Score, na.rm = TRUE),
       .groups    = "drop"
     )
-  
+
   if (is.null(title)) {
     title <- sprintf("Mean of %s by Condition", comp_name)
   }
   y_lab <- sprintf("Component %s Value", comp_name)
-  
+
   p <- ggplot2::ggplot(
     summary_df,
     ggplot2::aes(x = Condition, y = mean_score, color = Condition)
   ) +
-    ggplot2::geom_point(size = 3) +
+    ggplot2::geom_point(size = point_size) +
     ggplot2::geom_errorbar(
       ggplot2::aes(
         ymin = mean_score - sd_score,
         ymax = mean_score + sd_score
       ),
-      width = 0.15
+      width = errorbar_width,
+      linewidth = errorbar_linewidth
     ) +
     ggplot2::labs(
       title = title,
@@ -760,18 +1258,51 @@ plot_svd_component_means <- function(svd_result,
       y     = y_lab,
       color = "Condition"
     ) +
-    ggplot2::theme_bw()
-  
+    ggplot2::theme_bw(base_size = base_size) +
+    ggplot2::theme(
+      plot.title   = ggplot2::element_text(size = title_size),
+      axis.title.x = ggplot2::element_text(size = axis_title_size),
+      axis.title.y = ggplot2::element_text(size = axis_title_size),
+      axis.text.x  = ggplot2::element_text(size = axis_text_size),
+      axis.text.y  = ggplot2::element_text(size = axis_text_size),
+      legend.title = ggplot2::element_text(size = legend_title_size),
+      legend.text  = ggplot2::element_text(size = legend_text_size)
+    )
+
   if (!is.null(palette)) {
     p <- p + ggplot2::scale_color_manual(values = palette)
   }
-  
+
   p
 }
+
 
 ## ----------------------------------------------------------------------
 ## UpSet plot using ComplexUpset (colored intersections)
 ## ----------------------------------------------------------------------
+
+## #region agent log
+debug_log <- function(hypothesisId, location, message, runId = "pre-fix") {
+  log_path <- "/hdd/home/roman/.cursor/debug-4860c4.log"
+  ts <- as.integer(as.numeric(Sys.time()) * 1000)
+  safe_message <- gsub("\"", "'", as.character(message))
+  line <- paste0(
+    "{\"sessionId\":\"4860c4\",\"runId\":\"", runId,
+    "\",\"hypothesisId\":\"", hypothesisId,
+    "\",\"location\":\"", location,
+    "\",\"message\":\"", safe_message,
+    "\",\"timestamp\":", ts, "}\n"
+  )
+  con <- file(log_path, open = "a")
+  tryCatch(
+    {
+      writeLines(line, con = con, sep = "")
+    },
+    error = function(e) {},
+    finally = close(con)
+  )
+}
+## #endregion
 
 plot_upset_complex <- function(bm,
                                outfile,
@@ -788,11 +1319,17 @@ plot_upset_complex <- function(bm,
   df   <- as.data.frame(bm, stringsAsFactors = FALSE)
   sets_all <- colnames(df)
 
-  ## 1) Fix set (row) order: F, E, T if possible
-  if (all(c("FUS", "EWSR1", "TAF") %in% sets_all)) {
-    sets <- c("FUS", "EWSR1", "TAF")
-  } else {
-    sets <- sets_all
+  ## 1) Fix set (row) order: always FUS, EWS, TAF when possible
+  sets <- sets_all
+  if (exists("cfg_shared", envir = .GlobalEnv)) {
+    cs <- get("cfg_shared", envir = .GlobalEnv)
+    if (!is.null(cs$conditions)) {
+      # Map raw labels to canonical names, then order by cfg_shared$conditions$order
+      canon <- normalize_condition_names(sets_all, cs$conditions)
+      ord_vec <- cs$conditions$order
+      ord_idx <- order(match(canon, ord_vec, nomatch = length(ord_vec) + 1L))
+      sets <- sets_all[ord_idx]
+    }
   }
 
   ## Reorder columns so membership columns are in 'sets' order
@@ -847,52 +1384,154 @@ plot_upset_complex <- function(bm,
     )
   }
 
-  ## 4) Build the plot
-  p <- ComplexUpset::upset(
-    df,
-    intersect            = sets,
-    intersections        = custom_intersections,
-    sort_intersections   = FALSE,      # respect custom_intersections order
-    mode                 = "exclusive_intersection",
-    set_sizes            = FALSE,
-    encode_sets          = FALSE,
-    base_annotations     = list(
-      "Intersection size" =
-        ComplexUpset::intersection_size(
-          mode                = "exclusive_intersection",
-          mapping             = ggplot2::aes(fill = single_set),
-          counts              = TRUE,
-          bar_number_threshold = 2,    # always place numbers above bars
-          text                = list(size = 8)
-        ) +
-        ggplot2::scale_fill_manual(values = scale_vals, guide = "none")
-    )
+  ## #region agent log
+  try(
+    debug_log(
+      hypothesisId = "H2",
+      location     = "99_utils.R:plot_upset_complex",
+      message      = paste0(
+        "sets=", paste(sets, collapse = ","),
+        "; n_rows=", nrow(df),
+        "; n_cols=", ncol(df)
+      )
+    ),
+    silent = TRUE
   )
+  ## #endregion
+
+  ## 4) Build the plot
+  p <- tryCatch(
+    {
+      ComplexUpset::upset(
+        df,
+        intersect            = sets,
+        intersections        = custom_intersections,
+        sort_intersections   = FALSE,      # respect custom_intersections order
+        mode                 = "exclusive_intersection",
+        set_sizes            = FALSE,
+        encode_sets          = FALSE,
+        base_annotations     = list(
+          "Intersection size" =
+            ComplexUpset::intersection_size(
+              mode                = "exclusive_intersection",
+              mapping             = ggplot2::aes(fill = single_set),
+              counts              = TRUE,
+              bar_number_threshold = 2,    # always place numbers above bars
+              text                = list(size = 12)
+            ) +
+            ggplot2::scale_fill_manual(values = scale_vals, guide = "none")
+        )
+      )
+    },
+    error = function(e) {
+      warning(
+        "Failed to build UpSet plot for '", outfile,
+        "': ", conditionMessage(e)
+      )
+      NULL
+    }
+  )
+
+  ## If UpSet construction failed, skip saving but keep pipeline running
+  if (is.null(p)) {
+    return(invisible(NULL))
+  }
 
   if (!is.null(title) && nzchar(title)) {
     p <- p + ggplot2::ggtitle(title)
   }
 
-  ## Larger fonts everywhere (~3x default)
+  ## Larger fonts everywhere (moderate increase for readability)
+  ## and enough extra space so that bar labels are not clipped,
+  ## without creating a huge empty gap above the bars.
   p <- p +
     ggplot2::theme(
-      text        = ggplot2::element_text(size = 15),
-      axis.text.x = ggplot2::element_text(size = 15),
-      axis.text.y = ggplot2::element_text(size = 17),
-      axis.title  = ggplot2::element_text(size = 14)
-    )
+      text        = ggplot2::element_text(size = 18),
+      # Keep UpSet column names horizontal (no tilt) so they are
+      # easier to read and do not collide with each other.
+      axis.text.x = ggplot2::element_text(size = 12, angle = 0, hjust = 0.5),
+      axis.text.y = ggplot2::element_text(size = 18),
+      axis.title  = ggplot2::element_text(size = 16),
+      # Moderate top margin – large enough for labels, but not
+      # creating a huge whitespace gap between bars and matrix.
+      plot.margin = ggplot2::margin(t = 60, r = 50, b = 40, l = 50)
+    ) +
+    ggplot2::coord_cartesian(clip = "off")
 
-  ggplot2::ggsave(
-    filename = outfile,
-    plot     = p,
-    width    = 12,
-    height   = 10,
-    units    = "in",
-    dpi      = 300
+  res <- tryCatch(
+    {
+      ggplot2::ggsave(
+        filename = outfile,
+        plot     = p,
+        width    = 16,
+        height   = 14,
+        units    = "in",
+        dpi      = 300
+      )
+      outfile
+    },
+    error = function(e) {
+      warning("Failed to save UpSet plot to '", outfile, "': ", conditionMessage(e))
+      NULL
+    }
   )
 
-  invisible(outfile)
+  invisible(res)
 }
+
+## ----------------------------------------------------------------------
+## Exact membership groups from a binary membership matrix
+##  - membership_matrix: rows = items (events), columns = sets/conditions
+##  - values: 0/1, logical, numeric, or factors
+##  - returns: named list mapping patterns like "EWSR1&FUS" to item IDs
+## ----------------------------------------------------------------------
+build_exact_membership_groups <- function(membership_matrix) {
+  if (!is.matrix(membership_matrix) && !is.data.frame(membership_matrix)) {
+    stop("'membership_matrix' must be a matrix or data.frame.")
+  }
+
+  df <- as.data.frame(membership_matrix, stringsAsFactors = FALSE)
+
+  if (is.null(rownames(df))) {
+    stop("'membership_matrix' must have row names (item/event IDs).")
+  }
+
+  sets <- colnames(df)
+  if (!length(sets)) {
+    stop("'membership_matrix' must have at least one column.")
+  }
+
+  # Coerce membership columns to logical
+  df[sets] <- lapply(df[sets], function(x) {
+    if (is.logical(x)) {
+      x
+    } else if (is.numeric(x)) {
+      x != 0
+    } else if (is.factor(x)) {
+      as.integer(x) != 0
+    } else {
+      x != 0
+    }
+  })
+
+  # Build a pattern like "EWSR1&FUS" for each row
+  keys <- apply(df[sets], 1L, function(row) {
+    on <- sets[as.logical(row)]
+    if (!length(on)) {
+      NA_character_
+    } else {
+      paste(on, collapse = "&")
+    }
+  })
+
+  valid <- !is.na(keys) & nzchar(keys)
+  if (!any(valid)) {
+    return(list())
+  }
+
+  split(rownames(df)[valid], keys[valid])
+}
+
 
 ## ----------------------------------------------------------------------
 ## GO over-representation convenience
@@ -1194,7 +1833,8 @@ build_binary_matrix_from_sets <- function(sets_list) {
   if (!length(sets_list)) {
     stop("No sets provided.")
   }
-  items <- sort(unique(unlist(sets_list, use.names = FALSE)))
+  raw_items <- unlist(sets_list, use.names = FALSE)
+  items <- sort(unique(as.character(raw_items[!is.na(raw_items) & nzchar(as.character(raw_items))])))
   mat <- matrix(
     0L,
     nrow = length(items),
@@ -1202,9 +1842,217 @@ build_binary_matrix_from_sets <- function(sets_list) {
     dimnames = list(items, names(sets_list))
   )
   for (nm in names(sets_list)) {
-    mat[sets_list[[nm]], nm] <- 1L
+    members <- as.character(sets_list[[nm]])
+    keep <- !is.na(members) & nzchar(members) & (members %in% items)
+    if (any(keep)) mat[members[keep], nm] <- 1L
   }
   as.data.frame(mat)
+}
+
+## ----------------------------------------------------------------------
+## Generic GO shared-terms heatmap (used by multiple pipelines)
+## ----------------------------------------------------------------------
+
+#' Build a shared GO-terms heatmap across conditions or groups.
+#'
+#' This helper expects a named list of data.frames, each containing GO results
+#' for one condition / group. It derives a numeric score per term and builds
+#' a tile heatmap similar to the ISMARA GO shared-terms heatmap:
+#'   - y-axis: GO term descriptions
+#'   - x-axis: conditions / groups (names of the list)
+#'   - fill: numeric score per term (e.g. total_log_likelihood or -log10(p.adjust))
+#'
+#' @param go_list      Named list of data.frames with GO results.
+#' @param outfile_basename Character. Base filename (without extension) for PNG/PDF.
+#' @param title        Character. Plot title.
+#' @param max_terms    Integer. Maximum number of terms to show (top by total score).
+#' @param description_col Column name for GO term description (default "Description").
+#' @param id_col      Column name for GO term ID (default "ID"); if missing, description is used.
+#' @param score_col   Optional numeric column name to use as score; if NULL, uses:
+#'                      * "total_log_likelihood" when present
+#'                      * otherwise -log10(p.adjust) when "p.adjust" exists.
+make_go_shared_heatmap <- function(go_list,
+                                   outfile_basename,
+                                   title = "GO Terms Heatmap (shared)",
+                                   max_terms = NULL,
+                                   description_col = "Description",
+                                   id_col = "ID",
+                                   score_col = NULL) {
+  if (is.null(go_list) || !length(go_list)) {
+    message("make_go_shared_heatmap: empty go_list – skipping.")
+    return(invisible(NULL))
+  }
+
+  # Derive max_terms from shared config if not given
+  if (is.null(max_terms)) {
+    if (exists("cfg_shared", envir = .GlobalEnv) &&
+        !is.null(get("cfg_shared", envir = .GlobalEnv)$go$heatmap_max_terms)) {
+      max_terms <- get("cfg_shared", envir = .GlobalEnv)$go$heatmap_max_terms
+    } else {
+      max_terms <- 60L
+    }
+  }
+  if (!is.numeric(max_terms) || length(max_terms) != 1L || is.na(max_terms)) {
+    max_terms <- 60L
+  }
+  max_terms <- as.integer(max(5L, max_terms))
+
+  # Build a combined long table: term_id, description, condition, score
+  rows <- list()
+  for (cond in names(go_list)) {
+    df <- go_list[[cond]]
+    if (is.null(df) || !nrow(df)) next
+    if (!description_col %in% names(df)) {
+      message("make_go_shared_heatmap: skipping ", cond,
+              " – missing description column '", description_col, "'.")
+      next
+    }
+
+    # Choose score column
+    sc_col <- score_col
+    if (is.null(sc_col)) {
+      if ("total_log_likelihood" %in% names(df)) {
+        sc_col <- "total_log_likelihood"
+      } else if ("p.adjust" %in% names(df)) {
+        sc_col <- "p.adjust"
+      }
+    }
+    if (is.null(sc_col) || !sc_col %in% names(df)) {
+      message("make_go_shared_heatmap: skipping ", cond,
+              " – no usable score column.")
+      next
+    }
+
+    score <- df[[sc_col]]
+    if (sc_col == "p.adjust") {
+      score <- -log10(pmax(score, .Machine$double.xmin))
+    }
+
+    term_id <- if (id_col %in% names(df)) df[[id_col]] else df[[description_col]]
+    this <- data.frame(
+      term_id    = as.character(term_id),
+      description = as.character(df[[description_col]]),
+      condition  = cond,
+      score      = as.numeric(score),
+      stringsAsFactors = FALSE
+    )
+    this <- this[!is.na(this$term_id) & nzchar(this$term_id), , drop = FALSE]
+    rows[[cond]] <- this
+  }
+
+  if (!length(rows)) {
+    message("make_go_shared_heatmap: no usable GO tables – skipping.")
+    return(invisible(NULL))
+  }
+
+  combined <- do.call(rbind, rows)
+  if (!nrow(combined)) {
+    message("make_go_shared_heatmap: combined table is empty – skipping.")
+    return(invisible(NULL))
+  }
+
+  # Keep only terms present in >= 2 conditions
+  term_presence <- combined %>%
+    dplyr::group_by(term_id) %>%
+    dplyr::summarise(n_cond = dplyr::n_distinct(condition), .groups = "drop")
+
+  shared_terms <- term_presence$term_id[term_presence$n_cond >= 2L]
+  if (!length(shared_terms)) {
+    message("make_go_shared_heatmap: no terms shared across >= 2 conditions – skipping.")
+    return(invisible(NULL))
+  }
+
+  heatmap_data <- combined[combined$term_id %in% shared_terms, , drop = FALSE]
+
+  # Wide matrix: rows = terms, columns = conditions, values = score
+  cond_order <- unique(heatmap_data$condition)
+  ll_wide <- heatmap_data %>%
+    tidyr::pivot_wider(
+      id_cols     = c(term_id, description),
+      names_from  = condition,
+      values_from = score,
+      values_fill = 0
+    )
+
+  for (cc in cond_order) {
+    if (!cc %in% names(ll_wide)) ll_wide[[cc]] <- 0
+  }
+  ll_wide <- ll_wide[, c("term_id", "description", cond_order), drop = FALSE]
+
+  # Rank terms by total score and keep top N
+  ll_wide$row_sum <- rowSums(ll_wide[, cond_order, drop = FALSE], na.rm = TRUE)
+  ll_wide <- ll_wide[order(-ll_wide$row_sum), , drop = FALSE]
+  if (nrow(ll_wide) > max_terms) {
+    ll_wide <- ll_wide[seq_len(max_terms), , drop = FALSE]
+  }
+  ll_wide$row_sum <- NULL
+
+  hm_long <- ll_wide %>%
+    tidyr::pivot_longer(
+      cols      = dplyr::all_of(cond_order),
+      names_to  = "condition",
+      values_to = "score"
+    ) %>%
+    dplyr::mutate(
+      description_short = ifelse(
+        nchar(description) > 55,
+        paste0(substr(description, 1, 52), "..."),
+        description
+      ),
+      condition = factor(condition, levels = cond_order),
+      description_short = factor(description_short,
+                                 levels = rev(unique(description_short))),
+      is_absent = (score == 0)
+    )
+
+  p_hm <- ggplot2::ggplot(
+    hm_long,
+    ggplot2::aes(x = condition, y = description_short, fill = score)
+  ) +
+    ggplot2::geom_tile(color = "grey80", linewidth = 0.3) +
+    ggplot2::geom_tile(
+      data = hm_long[hm_long$is_absent, , drop = FALSE],
+      fill = "white", color = "grey80", linewidth = 0.3
+    ) +
+    ggplot2::scale_fill_gradientn(
+      colours  = c("#f7fbff", "#c6dbef", "#6baed6", "#2171b5", "#08306b"),
+      name     = "Score",
+      na.value = "white"
+    ) +
+    ggplot2::labs(
+      x     = NULL,
+      y     = NULL,
+      title = title
+    ) +
+    ggplot2::theme_minimal(base_size = 10) +
+    ggplot2::theme(
+      axis.text.x     = ggplot2::element_text(angle = 0, hjust = 0.5,
+                                              face = "bold", size = 9),
+      axis.text.y     = ggplot2::element_text(size = 6.5),
+      plot.title      = ggplot2::element_text(face = "bold", size = 12),
+      panel.grid      = ggplot2::element_blank(),
+      legend.position = "right"
+    )
+
+  n_terms <- length(unique(hm_long$description_short))
+  raw_hm_height <- max(4, n_terms * 0.28 + 1.5)
+  raw_hm_width  <- max(6, 4 + max(nchar(as.character(hm_long$description_short))) * 0.065)
+  hm_height <- min(raw_hm_height, 20)
+  hm_width  <- min(raw_hm_width, 16)
+
+  png_path <- paste0(outfile_basename, ".png")
+  pdf_path <- paste0(outfile_basename, ".pdf")
+
+  ggplot2::ggsave(
+    png_path,
+    p_hm, width = hm_width, height = hm_height, dpi = 300
+  )
+  ggplot2::ggsave(
+    pdf_path,
+    p_hm, width = hm_width, height = hm_height, device = "pdf"
+  )
+
+  invisible(list(plot = p_hm, png = png_path, pdf = pdf_path))
 }
 
 save_venn <- function(sets,
@@ -1244,10 +2092,11 @@ save_venn <- function(sets,
     alpha          = alpha,
     lwd            = 2,
     col            = outline_col,
-    cex            = 2.2,
+    cex            = 2.0,
     fontfamily     = "sans",
-    cat.cex        = 2.2,
-    cat.col        = fills
+    cat.cex        = 1.8,
+    cat.col        = fills,
+    margin         = 0.18    # add extra padding so labels (e.g. 'EWSR1') are not clipped
   )
 
   grDevices::png(outfile, width = size, height = size, res = res)
@@ -1256,6 +2105,38 @@ save_venn <- function(sets,
   grDevices::dev.off()
 
   invisible(outfile)
+}
+
+## ----------------------------------------------------------------------
+## Generic plot saving utilities (PNG + PDF, PDF combine)
+## ----------------------------------------------------------------------
+
+save_plot_png_pdf <- function(plot, filepath, width, height, dpi = 300) {
+  filepath <- sub("\\.(png|pdf)$", "", filepath)
+  png_path <- paste0(filepath, ".png")
+  pdf_path <- paste0(filepath, ".pdf")
+
+  ggplot2::ggsave(png_path, plot, width = width, height = height, dpi = dpi)
+  ggplot2::ggsave(pdf_path, plot, width = width, height = height)
+
+  invisible(list(png = png_path, pdf = pdf_path))
+}
+
+combine_pdfs <- function(pdf_files, output_file) {
+  pdf_files <- pdf_files[file.exists(pdf_files)]
+  if (length(pdf_files) == 0) {
+    warning("No valid PDF files to combine")
+    return(invisible(NULL))
+  }
+
+  if (requireNamespace("pdftools", quietly = TRUE)) {
+    pdftools::pdf_combine(pdf_files, output = output_file)
+    message(sprintf("Combined %d PDFs into %s", length(pdf_files), output_file))
+  } else {
+    warning("Package 'pdftools' not available; cannot combine PDFs. Install with: install.packages('pdftools')")
+  }
+
+  invisible(output_file)
 }
 
 ## ----------------------------------------------------------------------
@@ -1425,3 +2306,234 @@ make_fgsea_nes_heatmap <- function(nes_mat,
     na_col          = "grey90"
   )
 }
+
+### --------------------------------------------------------------------------
+### AS event ID and table filtering helpers
+### --------------------------------------------------------------------------
+guess_gene_id_type <- function(ids, frac_majority = 0.5) {
+  ids <- as.character(ids)
+  ids <- ids[!is.na(ids)]
+  if (!length(ids)) return(NA_character_)
+  is_ens <- grepl("^ENSG[0-9]+", ids)
+  if (sum(is_ens) >= 1L && (sum(is_ens) / length(ids)) >= frac_majority) "ENSEMBL" else "SYMBOL"
+}
+
+map_gene_ids_vec <- function(ids,
+                             from = c("ENSEMBL", "SYMBOL"),
+                             to   = c("ENSEMBL", "SYMBOL")) {
+  from <- match.arg(from)
+  to   <- match.arg(to)
+
+  ids <- as.character(ids)
+  ids <- ids[!is.na(ids)]
+  if (!length(ids)) return(character())
+
+  if (!requireNamespace("AnnotationDbi", quietly = TRUE) ||
+      !requireNamespace("org.Hs.eg.db", quietly = TRUE)) {
+    stop("Mapping gene IDs requires packages 'AnnotationDbi' and 'org.Hs.eg.db'.")
+  }
+
+  mapped <- AnnotationDbi::mapIds(
+    x         = org.Hs.eg.db::org.Hs.eg.db,
+    keys      = ids,
+    keytype   = from,
+    column    = to,
+    multiVals = "first"
+  )
+
+  unique(stats::na.omit(unname(mapped)))
+}
+
+# Match cfg sample IDs to matrix columns.
+# Strategy: exact -> endswith -> contains. Fails hard if any sample is missing.
+match_sample_columns <- function(colnames_vec, sample_ids, context = "matrix") {
+  out <- character(0)
+
+  for (sid in as.character(sample_ids)) {
+    if (sid %in% colnames_vec) {
+      out <- c(out, sid)
+      next
+    }
+
+    hits <- grep(paste0(sid, "$"), colnames_vec, value = TRUE)
+    if (!length(hits)) hits <- grep(sid, colnames_vec, value = TRUE)
+
+    if (length(hits) > 1L) {
+      warning(sprintf(
+        "In %s, multiple columns matched sample '%s' (%s); using first.",
+        context, sid, paste(hits, collapse = ", ")
+      ))
+    }
+
+    if (!length(hits)) {
+      stop(sprintf(
+        "In %s, no column matched sample '%s'. Example columns: %s",
+        context, sid, paste(utils::head(colnames_vec, 20), collapse = ", ")
+      ))
+    }
+
+    out <- c(out, hits[1L])
+  }
+
+  if (anyDuplicated(out)) {
+    dup <- unique(out[duplicated(out)])
+    stop(sprintf(
+      "In %s, column matching produced duplicates (%s). Fix sample naming ambiguity.",
+      context, paste(dup, collapse = ", ")
+    ))
+  }
+
+  out
+}
+
+# Compute "genes expressed in ALL KO groups" from a DE counts matrix.
+# - expr_obj MUST be a matrix/data.frame of counts with rownames as gene IDs.
+# - required_groups defaults to all cfg$sets groups excluding WT/CTRL.
+# - a gene is considered expressed in a group if:
+#     at least min_reps samples in that group have count >= min_count
+get_expressed_genes_all_groups <- function(expr_obj,
+                                           sets,
+                                           id_type_out,
+                                           required_groups = NULL,
+                                           min_count = 1L,
+                                           min_reps = 1L) {
+  if (!(is.matrix(expr_obj) || is.data.frame(expr_obj))) {
+    stop("expression_counts must be a counts matrix/data.frame (genes x samples).")
+  }
+
+  counts_mat <- as.matrix(expr_obj)
+
+  if (is.null(rownames(counts_mat)) || !nrow(counts_mat)) {
+    stop("expression_counts matrix must have rownames as gene IDs (ENSEMBL or SYMBOL).")
+  }
+  if (is.null(colnames(counts_mat)) || !ncol(counts_mat)) {
+    stop("expression_counts matrix must have colnames as sample IDs.")
+  }
+
+  if (is.null(required_groups)) {
+    required_groups <- setdiff(names(sets), c("WT", "Control", "CTRL"))
+  }
+  if (!length(required_groups)) {
+    stop("No KO groups detected in cfg$sets after excluding WT/Control/CTRL.")
+  }
+
+  min_count <- as.integer(min_count)
+  min_reps  <- as.integer(min_reps)
+
+  if (is.na(min_count) || min_count < 0L) stop("min_count must be a non-negative integer.")
+  if (is.na(min_reps)  || min_reps  < 1L) stop("min_reps must be an integer >= 1.")
+
+  message(sprintf(
+    "Expression filter source: DE counts matrix; rule per group: >= %d counts in >= %d replicate(s).",
+    min_count, min_reps
+  ))
+  message("Expression filter required groups: ", paste(required_groups, collapse = ", "))
+
+  group_pass <- list()
+
+  for (g in required_groups) {
+    if (is.null(sets[[g]]) || !length(sets[[g]])) {
+      stop("cfg$sets has no samples for group: ", g)
+    }
+
+    matched_cols <- match_sample_columns(
+      colnames_vec = colnames(counts_mat),
+      sample_ids   = sets[[g]],
+      context      = paste0("expression_counts (group ", g, ")")
+    )
+
+    m <- counts_mat[, matched_cols, drop = FALSE]
+
+    # Ensure numeric comparison behaves
+    storage.mode(m) <- "numeric"
+
+    pass_g <- rowSums(m >= min_count, na.rm = TRUE) >= min_reps
+    group_pass[[g]] <- pass_g
+
+    message(sprintf(
+      "Expression filter: group %s keeps %d/%d genes",
+      g, sum(pass_g, na.rm = TRUE), length(pass_g)
+    ))
+  }
+
+  pass_all <- Reduce(`&`, group_pass)
+  genes_all <- rownames(counts_mat)[pass_all]
+  genes_all <- unique(stats::na.omit(as.character(genes_all)))
+
+  message("Expression filter: genes passing ALL required groups: ", length(genes_all))
+
+  # Map IDs to desired output type (VAST tables may use SYMBOL while DE uses ENSG)
+  in_type <- guess_gene_id_type(genes_all)
+  if (!is.na(in_type) && !is.na(id_type_out) && in_type != id_type_out) {
+    genes_all <- map_gene_ids_vec(genes_all, from = in_type, to = id_type_out)
+  }
+
+  unique(stats::na.omit(as.character(genes_all)))
+}
+
+# Filter a single diff table with independent switches for:
+# - MV/ΔPSI filtering
+# - expression filtering (genes expressed in ALL required KO groups)
+# - min_valid_calls
+filter_diff_table <- function(df,
+                              enable_mv_dpsi,
+                              mv_threshold,
+                              dpsi_threshold,
+                              enable_expr_all_groups,
+                              genes_all_groups,
+                              min_valid_calls,
+                              gene_col = "GENE") {
+  n <- nrow(df)
+  if (!n) return(df)
+
+  # Detect dPSI and MV columns in VAST diff tables
+  dpsi_cols <- grep("dPsi", names(df), value = TRUE, ignore.case = TRUE)
+  dpsi_col <- if (length(dpsi_cols)) dpsi_cols[1L] else NULL
+
+  mv_cols <- grep("^MV", names(df), value = TRUE, ignore.case = TRUE)
+  mv_col <- if (length(mv_cols)) mv_cols[1L] else NULL
+
+  # Count non-NA calls across numeric PSI-like columns (exclude dPSI/MV)
+  numeric_cols <- names(df)[vapply(df, is.numeric, logical(1))]
+  psi_cols <- setdiff(numeric_cols, c(dpsi_col, mv_col))
+
+  if (length(psi_cols)) {
+    psi_mat <- as.matrix(df[, psi_cols, drop = FALSE])
+    non_na_calls <- rowSums(!is.na(psi_mat))
+  } else {
+    non_na_calls <- rep(NA_integer_, n)
+  }
+
+  keep_calls <- is.na(non_na_calls) | (non_na_calls >= min_valid_calls)
+
+  # Expression filter (ALL required KO groups)
+  keep_expr <- rep(TRUE, n)
+  if (isTRUE(enable_expr_all_groups)) {
+    if (is.null(genes_all_groups) || !length(genes_all_groups)) {
+      stop("Expression filter enabled but genes_all_groups is empty.")
+    }
+    if (!gene_col %in% names(df)) {
+      stop("Column '", gene_col, "' not found in diff table.")
+    }
+    keep_expr <- df[[gene_col]] %in% genes_all_groups
+  }
+
+  # MV/ΔPSI filters (only when enabled)
+  keep_dpsi <- rep(TRUE, n)
+  keep_mv   <- rep(TRUE, n)
+
+  if (isTRUE(enable_mv_dpsi)) {
+    if (!is.null(dpsi_col)) {
+      vals <- df[[dpsi_col]]
+      keep_dpsi <- !is.na(vals) & (abs(vals) >= dpsi_threshold)
+    }
+    if (!is.null(mv_col)) {
+      vals <- df[[mv_col]]
+      keep_mv <- !is.na(vals) & (vals >= mv_threshold)
+    }
+  }
+
+  keep <- keep_expr & keep_calls & keep_dpsi & keep_mv
+  df[keep, , drop = FALSE]
+}
+

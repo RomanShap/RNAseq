@@ -1,0 +1,832 @@
+---
+title: "FETseq RNAseq Analysis Report"
+subtitle: "EWSR1, FUS, and TAF15 Knockout -- Integrated Multi-Pipeline Analysis"
+author: "RNAseq Publish Pipeline"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    theme: cosmo
+    highlight: tango
+    code_folding: hide
+    fig_width: 10
+    fig_height: 6
+    df_print: kable
+    self_contained: false
+    keep_md: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 10,
+  fig.height = 6,
+  dpi = 150,
+  out.width = "100%",
+  fig.path = "figures/"
+)
+
+library(yaml)
+library(knitr)
+if (requireNamespace("kableExtra", quietly = TRUE)) {
+  library(kableExtra)
+  has_kableExtra <- TRUE
+} else {
+  has_kableExtra <- FALSE
+}
+
+cfg <- read_yaml("/hdd/home/roman/RNAseq_publish/shared/config.yml")
+
+de_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/DE_output/output"
+as_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/AS_output/output"
+utr3_dir <- "/hdd/home/roman/FETseq/RNAseq_output/3utr_output/output"
+tf_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/ismara_output/output/ISMARA"
+
+report_dir <- dirname(knitr::current_input(dir = TRUE))
+figures_dir <- file.path(report_dir, "figures")
+if (!dir.exists(figures_dir)) dir.create(figures_dir, recursive = TRUE)
+
+include_img <- function(path, width = "100%", height = "auto", caption = NULL) {
+  if (file.exists(path)) {
+    img_name <- basename(path)
+    dest_path <- file.path(figures_dir, img_name)
+    if (!file.exists(dest_path)) file.copy(path, dest_path, overwrite = FALSE)
+    knitr::include_graphics(file.path("figures", img_name))
+  } else {
+    warning("Image not found: ", path)
+    return(NULL)
+  }
+}
+```
+
+```{css, echo=FALSE}
+body { font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #333; }
+h1 { color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; }
+h2 { color: #34495e; border-bottom: 2px solid #ecf0f1; padding-bottom: 8px; margin-top: 30px; }
+h3 { color: #555; margin-top: 25px; }
+.figure { text-align: center; margin: 20px 0; }
+.caption { font-style: italic; color: #666; margin-top: 10px; }
+table { margin: 20px 0; }
+.threshold-box { background-color: #fff3cd; border: 1px solid #ffc107; border-radius: 5px; padding: 15px; margin: 15px 0; }
+```
+
+# General Overview
+
+This report integrates results from four complementary RNAseq analysis pipelines applied to **EWSR1**, **FUS**, and **TAF15** knockout conditions in SH-SY5Y cells, each compared to wild-type (WT) controls with **3 biological replicates** per condition.
+
+The four analysis pipelines are:
+
+1. **Differential Expression (DE)** -- Identifies genes with significant expression changes using DESeq2 on Kallisto-quantified counts.
+2. **ISMARA (TF Activity)** -- Infers transcription factor activity changes from promoter motif analysis using ISMARA z-scores.
+3. **Alternative Splicing (AS)** -- Detects differential splicing events (exon skipping, intron retention, alternative donors/acceptors) using VAST-TOOLS.
+4. **3'UTR Usage** -- Quantifies proximal-to-distal 3'UTR isoform usage shifts across conditions.
+
+## Analysis Thresholds
+
+<div class="threshold-box">
+
+### Differential Expression (DE)
+
+- **Adjusted p-value (padj):** < `r cfg$de$de$padj`
+- **Absolute log2 fold-change:** &ge; `r cfg$de$de$lfc`
+- **q-value:** `r cfg$de$de$q_value`
+- **Reference condition:** `r cfg$de$de$reference`
+
+### Alternative Splicing (AS)
+
+- **MV[dPsi] threshold:** `r cfg$as$splicing_filter$mv_threshold`
+- **dPSI threshold:** `r cfg$as$splicing_filter$dpsi_threshold`
+- **Minimum valid calls:** `r cfg$as$splicing_filter$min_valid_calls`
+- **Expression filter:** min count = `r cfg$as$expression_filter$expr_min_count`, min replicates = `r cfg$as$expression_filter$expr_min_reps`
+
+### 3'UTR Usage
+
+- **Usage metric:** `r cfg$utr3$shift$usage_metric`
+- **Reference condition:** `r cfg$utr3$shift$reference_condition`
+- **Zero filter:** `r cfg$utr3$zero_filter$method` (max SD = `r cfg$utr3$zero_filter$max_sd`)
+
+### ISMARA (TF Activity)
+
+- **z-score threshold:** `r cfg$ismara$ismara$z_threshold`
+- **WT condition:** `r cfg$ismara$ismara$wt_condition`
+
+### GO Enrichment Settings
+
+| Pipeline | Ontology | Simplify cutoff | Min count | Max count | Top N |
+|----------|----------|-----------------|-----------|-----------|-------|
+| DE       | `r cfg$de$go$ontology` | `r cfg$de$go$simplify_cutoff` | `r cfg$de$go$count_min` | `r cfg$de$go$count_max` | `r cfg$de$go$top_n` |
+| AS       | `r cfg$as$go$ontology` | `r cfg$as$go$simplify_cutoff` | `r cfg$as$go$count_min` | `r cfg$as$go$count_max` | `r cfg$as$go$top_n` |
+| 3'UTR    | `r cfg$utr3$go$ontology` | `r cfg$utr3$go$simplify_cutoff` | `r cfg$utr3$go$count_min` | `r cfg$utr3$go$count_max` | `r cfg$utr3$go$top_n` |
+| ISMARA   | `r cfg$ismara$go$ontology` | `r cfg$ismara$go$simplify_cutoff` | `r cfg$ismara$go$count_min` | `r cfg$ismara$go$count_max` | `r cfg$ismara$go$top_n` |
+
+### FGSEA Settings (DE & AS)
+
+- **Permutations:** `r cfg$de$fgsea$nperm`
+- **Max padj:** `r cfg$de$fgsea$padj_max`
+- **Top N pathways:** `r cfg$de$fgsea$top_n`
+- **Min |NES|:** `r cfg$de$fgsea$abs_nes_min`
+
+</div>
+
+---
+
+# Differential Expression (DE)
+
+## PCA Analysis
+
+```{r de-pca, fig.cap="PCA on raw Kallisto counts"}
+include_img(file.path(de_dir, "02.1_pca/PCA_on_Raw_Kallisto_counts.png"))
+```
+
+```{r de-pca-var, fig.cap="PCA variance explained heatmap"}
+include_img(file.path(de_dir, "02.1_pca/PCA_on_Raw_Kallisto_counts_variance_heatmap.png"))
+```
+
+## SVD Analysis
+
+```{r de-svd-scree, fig.cap="SVD scree plot"}
+include_img(file.path(de_dir, "02.1_pca/SVD_scree.png"))
+```
+
+```{r de-svd-pc1, fig.cap="SVD PC1 mean by condition"}
+include_img(file.path(de_dir, "02.1_pca/SVD_PC01_mean_by_condition.png"))
+```
+
+```{r de-svd-pc2, fig.cap="SVD PC2 mean by condition"}
+include_img(file.path(de_dir, "02.1_pca/SVD_PC02_mean_by_condition.png"))
+```
+
+```{r de-svd-pc3, fig.cap="SVD PC3 mean by condition"}
+include_img(file.path(de_dir, "02.1_pca/SVD_PC03_mean_by_condition.png"))
+```
+
+## Pie Charts
+
+```{r de-pie-all, fig.cap="DE genes up/down -- all conditions"}
+include_img(file.path(de_dir, "02.5_piecharts/Pie_DEGs_up_down_all_conditions.png"))
+```
+
+## Venn Diagrams
+
+```{r de-venn-all, fig.cap="Gene overlap -- all directions"}
+include_img(file.path(de_dir, "02.3_gene_overlap/Venn_genes_all.png"))
+```
+
+```{r de-venn-pos, fig.cap="Gene overlap -- upregulated"}
+include_img(file.path(de_dir, "02.3_gene_overlap/Venn_genes_pos.png"))
+```
+
+```{r de-venn-neg, fig.cap="Gene overlap -- downregulated"}
+include_img(file.path(de_dir, "02.3_gene_overlap/Venn_genes_neg.png"))
+```
+
+## UpSet Plots
+
+```{r de-upset-all, fig.cap="Gene overlap UpSet -- all directions"}
+include_img(file.path(de_dir, "02.3_gene_overlap/UpSet_genes_all.png"))
+```
+
+```{r de-upset-pos, fig.cap="Gene overlap UpSet -- upregulated"}
+include_img(file.path(de_dir, "02.3_gene_overlap/UpSet_genes_pos.png"))
+```
+
+```{r de-upset-neg, fig.cap="Gene overlap UpSet -- downregulated"}
+include_img(file.path(de_dir, "02.3_gene_overlap/UpSet_genes_neg.png"))
+```
+
+## GO Over-representation
+
+### EWS
+
+```{r de-go-ews-all, fig.cap="GO -- EWS (all)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_EWS_ALL_top5.png"))
+```
+
+```{r de-go-ews-pos, fig.cap="GO -- EWS (upregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_EWS_POS_top5.png"))
+```
+
+```{r de-go-ews-neg, fig.cap="GO -- EWS (downregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_EWS_NEG_top5.png"))
+```
+
+### FUS
+
+```{r de-go-fus-all, fig.cap="GO -- FUS (all)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_FUS_ALL_top5.png"))
+```
+
+```{r de-go-fus-pos, fig.cap="GO -- FUS (upregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_FUS_POS_top5.png"))
+```
+
+```{r de-go-fus-neg, fig.cap="GO -- FUS (downregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_FUS_NEG_top5.png"))
+```
+
+### TAF
+
+```{r de-go-taf-all, fig.cap="GO -- TAF (all)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_TAF_ALL_top5.png"))
+```
+
+```{r de-go-taf-pos, fig.cap="GO -- TAF (upregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_TAF_POS_top5.png"))
+```
+
+```{r de-go-taf-neg, fig.cap="GO -- TAF (downregulated)"}
+include_img(file.path(de_dir, "03_go_overrep/GO_TAF_NEG_top5.png"))
+```
+
+## GO Term Overlap
+
+```{r de-go-upset-all, fig.cap="GO term overlap -- all directions"}
+include_img(file.path(de_dir, "03.1_go_overlap/UpSet_GO_all.png"))
+```
+
+```{r de-go-upset-pos, fig.cap="GO term overlap -- upregulated"}
+include_img(file.path(de_dir, "03.1_go_overlap/UpSet_GO_pos.png"))
+```
+
+```{r de-go-upset-neg, fig.cap="GO term overlap -- downregulated"}
+include_img(file.path(de_dir, "03.1_go_overlap/UpSet_GO_neg.png"))
+```
+
+## GO Enrichment -- Shared Genes
+
+```{r de-go-shared-ews, fig.cap="GO shared genes -- EWS (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_EWS_ALL_top5.png"))
+```
+
+```{r de-go-shared-fus, fig.cap="GO shared genes -- FUS (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_FUS_ALL_top5.png"))
+```
+
+```{r de-go-shared-taf, fig.cap="GO shared genes -- TAF (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_TAF_ALL_top5.png"))
+```
+
+```{r de-go-shared-ews-fus, fig.cap="GO shared genes -- EWS & FUS (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_EWS_FUS_ALL_top5.png"))
+```
+
+```{r de-go-shared-ews-taf, fig.cap="GO shared genes -- EWS & TAF (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_EWS_TAF_ALL_top5.png"))
+```
+
+```{r de-go-shared-fus-taf, fig.cap="GO shared genes -- FUS & TAF (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_FUS_TAF_ALL_top5.png"))
+```
+
+```{r de-go-shared-all3, fig.cap="GO shared genes -- EWS, FUS & TAF (all)"}
+include_img(file.path(de_dir, "05_go_shared_genes/GO_shared_EWS_FUS_TAF_ALL_top5.png"))
+```
+
+## Volcano Plots
+
+```{r de-volcano-ews, fig.cap="Volcano plot -- EWS vs WT"}
+include_img(file.path(de_dir, "02.4_volcano/Volcano_EWS_vs_WT.png"))
+```
+
+```{r de-volcano-fus, fig.cap="Volcano plot -- FUS vs WT"}
+include_img(file.path(de_dir, "02.4_volcano/Volcano_FUS_vs_WT.png"))
+```
+
+```{r de-volcano-taf, fig.cap="Volcano plot -- TAF vs WT"}
+include_img(file.path(de_dir, "02.4_volcano/Volcano_TAF_vs_WT.png"))
+```
+
+## FGSEA
+
+```{r de-fgsea-ews, fig.cap="FGSEA -- EWS top pathways"}
+include_img(file.path(de_dir, "04_fgsea/fgsea_EWS_top10.png"))
+```
+
+```{r de-fgsea-fus, fig.cap="FGSEA -- FUS top pathways"}
+include_img(file.path(de_dir, "04_fgsea/fgsea_FUS_top10.png"))
+```
+
+```{r de-fgsea-taf, fig.cap="FGSEA -- TAF top pathways"}
+include_img(file.path(de_dir, "04_fgsea/fgsea_TAF_top10.png"))
+```
+
+```{r de-fgsea-heatmap, fig.cap="FGSEA NES heatmap"}
+include_img(file.path(de_dir, "04_fgsea/fgsea_NES_heatmap.png"))
+```
+
+## DE Heatmaps
+
+```{r de-heatmap, fig.cap="DE heatmap -- all conditions"}
+include_img(file.path(de_dir, "02.2_heatmap/DE_heatmap_rowcol.png"))
+```
+
+```{r de-rbp-heatmap, fig.cap="DE RBP heatmap"}
+include_img(file.path(de_dir, "02.2_heatmap/DE_RBP_heatmap_rowcol_3col.png"))
+```
+
+---
+
+# ISMARA (TF Activity)
+
+## PCA Analysis
+
+```{r tf-pca, fig.cap="PCA on ISMARA TF activity matrix"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/PCA_ISMARA_activity_table.png"))
+```
+
+```{r tf-pca-var, fig.cap="PCA variance explained heatmap"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/PCA_ISMARA_activity_table_variance_heatmap.png"))
+```
+
+## SVD Analysis
+
+```{r tf-svd-scree, fig.cap="SVD scree plot -- ISMARA"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/SVD_scree_ISMARA.png"))
+```
+
+```{r tf-svd-pc1, fig.cap="SVD PC1 mean by condition"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/SVD_PC1_means_ISMARA.png"))
+```
+
+```{r tf-svd-pc2, fig.cap="SVD PC2 mean by condition"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/SVD_PC2_means_ISMARA.png"))
+```
+
+```{r tf-svd-pc3, fig.cap="SVD PC3 mean by condition"}
+include_img(file.path(tf_dir, "02_pca_svd_qc/SVD_PC3_means_ISMARA.png"))
+```
+
+## Pie Charts
+
+```{r tf-pie-all, fig.cap="TF up/down balance -- all conditions"}
+include_img(file.path(tf_dir, "03_diff_TF/Pie_TFs_up_down_all_conditions.png"))
+```
+
+## UpSet Plots
+
+```{r tf-upset-all, fig.cap="TF overlap -- all directions"}
+include_img(file.path(tf_dir, "03_diff_TF/UpSet_TFs_all_conditions_all_directions.png"))
+```
+
+```{r tf-upset-up, fig.cap="TF overlap -- upregulated"}
+include_img(file.path(tf_dir, "03_diff_TF/UpSet_TFs_all_conditions_upregulated.png"))
+```
+
+```{r tf-upset-down, fig.cap="TF overlap -- downregulated"}
+include_img(file.path(tf_dir, "03_diff_TF/UpSet_TFs_all_conditions_downregulated.png"))
+```
+
+## GO Enrichment
+
+### EWS
+
+```{r tf-go-ews-all, fig.cap="GO -- ISMARA EWS (all)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_EWS_all_top5.png"))
+```
+
+```{r tf-go-ews-up, fig.cap="GO -- ISMARA EWS (upregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_EWS_up_top5.png"))
+```
+
+```{r tf-go-ews-down, fig.cap="GO -- ISMARA EWS (downregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_EWS_down_top5.png"))
+```
+
+### FUS
+
+```{r tf-go-fus-all, fig.cap="GO -- ISMARA FUS (all)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_FUS_all_top5.png"))
+```
+
+```{r tf-go-fus-up, fig.cap="GO -- ISMARA FUS (upregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_FUS_up_top5.png"))
+```
+
+```{r tf-go-fus-down, fig.cap="GO -- ISMARA FUS (downregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_FUS_down_top5.png"))
+```
+
+### TAF
+
+```{r tf-go-taf-all, fig.cap="GO -- ISMARA TAF (all)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_TAF_all_top5.png"))
+```
+
+```{r tf-go-taf-up, fig.cap="GO -- ISMARA TAF (upregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_TAF_up_top5.png"))
+```
+
+```{r tf-go-taf-down, fig.cap="GO -- ISMARA TAF (downregulated)"}
+include_img(file.path(tf_dir, "03_diff_TF/GO/GO_ISMARA_TAF_down_top5.png"))
+```
+
+---
+
+# Alternative Splicing (AS)
+
+## PCA Analysis
+
+```{r as-pca-ex, fig.cap="PCA -- Exon Skipping (EX)"}
+include_img(file.path(as_dir, "04_pca/PCA_EX_PC1_PC2.png"))
+```
+
+```{r as-pca-int, fig.cap="PCA -- Intron Retention (INT)"}
+include_img(file.path(as_dir, "04_pca/PCA_INT_PC1_PC2.png"))
+```
+
+```{r as-pca-alta, fig.cap="PCA -- Alternative Acceptor (ALTA)"}
+include_img(file.path(as_dir, "04_pca/PCA_ALTA_PC1_PC2.png"))
+```
+
+```{r as-pca-altd, fig.cap="PCA -- Alternative Donor (ALTD)"}
+include_img(file.path(as_dir, "04_pca/PCA_ALTD_PC1_PC2.png"))
+```
+
+```{r as-pca-var, fig.cap="PCA variance explained heatmap"}
+include_img(file.path(as_dir, "04_pca/PCA_variance_explained_heatmap.png"))
+```
+
+## SVD Analysis (Residual after PC1 Removal)
+
+### Scree Plots
+
+```{r as-svd-scree-ex, fig.cap="SVD residual scree -- EX"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_scree_EX.png"))
+```
+
+```{r as-svd-scree-int, fig.cap="SVD residual scree -- INT"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_scree_INT.png"))
+```
+
+```{r as-svd-scree-alta, fig.cap="SVD residual scree -- ALTA"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_scree_ALTA.png"))
+```
+
+```{r as-svd-scree-altd, fig.cap="SVD residual scree -- ALTD"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_scree_ALTD.png"))
+```
+
+### PC1 Means
+
+```{r as-svd-pc1-ex, fig.cap="SVD residual PC1 means -- EX"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC1_means_EX.png"))
+```
+
+```{r as-svd-pc1-int, fig.cap="SVD residual PC1 means -- INT"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC1_means_INT.png"))
+```
+
+```{r as-svd-pc1-alta, fig.cap="SVD residual PC1 means -- ALTA"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC1_means_ALTA.png"))
+```
+
+```{r as-svd-pc1-altd, fig.cap="SVD residual PC1 means -- ALTD"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC1_means_ALTD.png"))
+```
+
+### PC2 Means
+
+```{r as-svd-pc2-ex, fig.cap="SVD residual PC2 means -- EX"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC2_means_EX.png"))
+```
+
+```{r as-svd-pc2-int, fig.cap="SVD residual PC2 means -- INT"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC2_means_INT.png"))
+```
+
+```{r as-svd-pc2-alta, fig.cap="SVD residual PC2 means -- ALTA"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC2_means_ALTA.png"))
+```
+
+```{r as-svd-pc2-altd, fig.cap="SVD residual PC2 means -- ALTD"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC2_means_ALTD.png"))
+```
+
+### PC3 Means
+
+```{r as-svd-pc3-ex, fig.cap="SVD residual PC3 means -- EX"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC3_means_EX.png"))
+```
+
+```{r as-svd-pc3-int, fig.cap="SVD residual PC3 means -- INT"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC3_means_INT.png"))
+```
+
+```{r as-svd-pc3-alta, fig.cap="SVD residual PC3 means -- ALTA"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC3_means_ALTA.png"))
+```
+
+```{r as-svd-pc3-altd, fig.cap="SVD residual PC3 means -- ALTD"}
+include_img(file.path(as_dir, "04_pca/SVD_residual_PC3_means_ALTD.png"))
+```
+
+## Venn Diagrams (DE vs AS Overlap)
+
+```{r as-venn-ews, fig.cap="Venn -- DE vs AS gene overlap (EWS)"}
+include_img(file.path(as_dir, "03_c_de_as_overlap/venn/Venn_DE_vs_AS_EWS.png"))
+```
+
+```{r as-venn-fus, fig.cap="Venn -- DE vs AS gene overlap (FUS)"}
+include_img(file.path(as_dir, "03_c_de_as_overlap/venn/Venn_DE_vs_AS_FUS.png"))
+```
+
+```{r as-venn-taf, fig.cap="Venn -- DE vs AS gene overlap (TAF)"}
+include_img(file.path(as_dir, "03_c_de_as_overlap/venn/Venn_DE_vs_AS_TAF.png"))
+```
+
+## UpSet Plots (Event Overlap)
+
+### Exon Skipping (EX)
+
+```{r as-upset-ex-all, fig.cap="UpSet -- EX events (all)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_EX_all.png"))
+```
+
+```{r as-upset-ex-pos, fig.cap="UpSet -- EX events (positive dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_EX_pos.png"))
+```
+
+```{r as-upset-ex-neg, fig.cap="UpSet -- EX events (negative dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_EX_neg.png"))
+```
+
+### Intron Retention (INT)
+
+```{r as-upset-int-all, fig.cap="UpSet -- INT events (all)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_INT_all.png"))
+```
+
+```{r as-upset-int-pos, fig.cap="UpSet -- INT events (positive dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_INT_pos.png"))
+```
+
+```{r as-upset-int-neg, fig.cap="UpSet -- INT events (negative dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_INT_neg.png"))
+```
+
+### Alternative Acceptor (ALTA)
+
+```{r as-upset-alta-all, fig.cap="UpSet -- ALTA events (all)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTA_all.png"))
+```
+
+```{r as-upset-alta-pos, fig.cap="UpSet -- ALTA events (positive dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTA_pos.png"))
+```
+
+```{r as-upset-alta-neg, fig.cap="UpSet -- ALTA events (negative dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTA_neg.png"))
+```
+
+### Alternative Donor (ALTD)
+
+```{r as-upset-altd-all, fig.cap="UpSet -- ALTD events (all)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTD_all.png"))
+```
+
+```{r as-upset-altd-pos, fig.cap="UpSet -- ALTD events (positive dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTD_pos.png"))
+```
+
+```{r as-upset-altd-neg, fig.cap="UpSet -- ALTD events (negative dPSI)"}
+include_img(file.path(as_dir, "06_event_overlap/UpSet_ALTD_neg.png"))
+```
+
+## GO Enrichment (by Condition and Event Type)
+
+```{r as-go-plots, results='asis'}
+go_base <- file.path(as_dir, "05_go_fgsea/go/plots")
+conditions <- c("EWS", "FUS", "TAF")
+event_types <- c("EX", "INT", "ALTA", "ALTD")
+ontologies <- c("BP", "CC", "MF")
+
+for (cond in conditions) {
+  for (et in event_types) {
+    for (ont in ontologies) {
+      fname <- sprintf("GO_bar_%s_%s_all_%s.png", cond, et, ont)
+      fpath <- file.path(go_base, fname)
+      if (file.exists(fpath)) {
+        dest <- file.path(figures_dir, fname)
+        if (!file.exists(dest)) file.copy(fpath, dest)
+        cat(sprintf("\n\n### %s -- %s (%s)\n\n", cond, et, ont))
+        cat(sprintf("![](figures/%s)\n\n", fname))
+      }
+    }
+  }
+}
+```
+
+## GO Term Overlap
+
+```{r as-go-upset-ex-all, fig.cap="GO UpSet -- EX (all)"}
+include_img(file.path(as_dir, "07_go_overlap/GO_UpSet_EX_all.png"))
+```
+
+```{r as-go-upset-ex-pos, fig.cap="GO UpSet -- EX (positive)"}
+include_img(file.path(as_dir, "07_go_overlap/GO_UpSet_EX_pos.png"))
+```
+
+```{r as-go-upset-int-all, fig.cap="GO UpSet -- INT (all)"}
+include_img(file.path(as_dir, "07_go_overlap/GO_UpSet_INT_all.png"))
+```
+
+```{r as-go-upset-int-pos, fig.cap="GO UpSet -- INT (positive)"}
+include_img(file.path(as_dir, "07_go_overlap/GO_UpSet_INT_pos.png"))
+```
+
+## Event Type Distribution
+
+```{r as-event-dist, fig.cap="Event type distribution by condition"}
+include_img(file.path(as_dir, "03_event_types/event_type_distribution.png"))
+```
+
+```{r as-event-counts, fig.cap="AS event counts (scaled radius)"}
+include_img(file.path(as_dir, "03_event_types/AS_event_counts_scaled_radius.png"))
+```
+
+```{r as-event-counts-pos, fig.cap="AS event counts (positive dPSI)"}
+include_img(file.path(as_dir, "03_event_types/AS_event_counts_scaled_radius_pos.png"))
+```
+
+```{r as-event-counts-neg, fig.cap="AS event counts (negative dPSI)"}
+include_img(file.path(as_dir, "03_event_types/AS_event_counts_scaled_radius_neg.png"))
+```
+
+## AS Event and Gene Statistics
+
+```{r as-event-gene-stats, fig.cap="AS event and gene statistics by condition and event type"}
+include_img(file.path(as_dir, "03_c_de_as_overlap/AS_event_gene_stats.png"))
+```
+
+## RBP Heatmaps
+
+```{r as-rbp-dpsi-3col-event, fig.cap="AS RBPs dPSI heatmap (3-colour, with event table)"}
+include_img(file.path(as_dir, "10_rbp_intersection/heatmaps/AS_RBPs_dPSI_all_3col_with_event_table.png"))
+```
+
+```{r as-rbp-de-log2fc, fig.cap="DE RBPs log2FC heatmap"}
+include_img(file.path(as_dir, "10_rbp_intersection/heatmaps/DE_RBPs_log2FC_all.png"))
+```
+
+```{r as-rbp-deas-dpsi, fig.cap="DE+AS RBPs dPSI heatmap"}
+include_img(file.path(as_dir, "10_rbp_intersection/heatmaps/DE_AS_RBPs_dPSI_all.png"))
+```
+
+```{r as-rbp-deas-log2fc, fig.cap="DE+AS RBPs log2FC heatmap"}
+include_img(file.path(as_dir, "10_rbp_intersection/heatmaps/DE_AS_RBPs_log2FC_all.png"))
+```
+
+## RBP UpSet Plots
+
+```{r as-rbp-upset-de, fig.cap="Shared DE RBPs across conditions"}
+include_img(file.path(as_dir, "10_rbp_intersection/upset_plots/UpSet_DE_RBPs.png"))
+```
+
+```{r as-rbp-upset-as, fig.cap="Shared AS RBPs across conditions"}
+include_img(file.path(as_dir, "10_rbp_intersection/upset_plots/UpSet_AS_RBPs.png"))
+```
+
+```{r as-rbp-upset-deas, fig.cap="Shared DE+AS RBPs across conditions"}
+include_img(file.path(as_dir, "10_rbp_intersection/upset_plots/UpSet_DE_AS_RBPs.png"))
+```
+
+## FGSEA
+
+```{r as-fgsea, fig.cap="FGSEA -- FUS EX (all)"}
+include_img(file.path(as_dir, "05_go_fgsea/fgsea/FGSEA_top_FUS_EX_all.png"))
+```
+
+---
+
+# 3'UTR Usage
+
+## PCA Analysis
+
+```{r utr-pca, fig.cap="PCA on 3'UTR PUD metric (may16, without WT1 outlier)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/PCA_PUD_no_WT1.png"))
+```
+
+```{r utr-pca-var, fig.cap="PCA variance heatmap (PUD, may16, without WT1)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/PCA_PUD_no_WT1_variance_heatmap.png"))
+```
+
+## SVD Analysis
+
+```{r utr-svd-scree, fig.cap="SVD scree plot (PUD, may16, without WT1)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/SVD_scree_PUD_no_WT1.png"))
+```
+
+```{r utr-svd-pc1, fig.cap="SVD PC1 means (PUD, without WT1)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/SVD_PC1_means_PUD_no_WT1.png"))
+```
+
+```{r utr-svd-pc2, fig.cap="SVD PC2 means (PUD, without WT1)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/SVD_PC2_means_PUD_no_WT1.png"))
+```
+
+```{r utr-svd-pc3, fig.cap="SVD PC3 means (PUD, without WT1)"}
+include_img(file.path(utr3_dir, "03_pca_svd/PUD/may16/SVD_PC3_means_PUD_no_WT1.png"))
+```
+
+## Pie Charts
+
+```{r utr-pie-combined, fig.cap="3'UTR shifts -- combined"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/Pie_combined.png"))
+```
+
+## Venn Diagrams
+
+```{r utr-venn-proximal, fig.cap="Venn -- proximal shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/Venn_Proximal_shift.png"))
+```
+
+```{r utr-venn-distal, fig.cap="Venn -- distal shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/Venn_Distal_shift.png"))
+```
+
+```{r utr-venn-mixed, fig.cap="Venn -- mixed shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/Venn_Mixed_shift.png"))
+```
+
+## UpSet Plots
+
+```{r utr-upset-proximal, fig.cap="UpSet -- proximal shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/UpSet_Proximal_shift.png"))
+```
+
+```{r utr-upset-distal, fig.cap="UpSet -- distal shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/UpSet_Distal_shift.png"))
+```
+
+```{r utr-upset-mixed, fig.cap="UpSet -- mixed shifts"}
+include_img(file.path(utr3_dir, "04_overlap/PUD/may16/UpSet_Mixed_shift.png"))
+```
+
+## GO Enrichment
+
+### EWSR1KO
+
+```{r utr-go-ews-prox, fig.cap="GO -- EWSR1KO proximal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_EWSR1KO_Proximal_shift.png"))
+```
+
+```{r utr-go-ews-dist, fig.cap="GO -- EWSR1KO distal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_EWSR1KO_Distal_shift.png"))
+```
+
+```{r utr-go-ews-mixed, fig.cap="GO -- EWSR1KO mixed shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_EWSR1KO_Mixed_shift.png"))
+```
+
+### FUSKO
+
+```{r utr-go-fus-prox, fig.cap="GO -- FUSKO proximal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_FUSKO_Proximal_shift.png"))
+```
+
+```{r utr-go-fus-dist, fig.cap="GO -- FUSKO distal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_FUSKO_Distal_shift.png"))
+```
+
+```{r utr-go-fus-mixed, fig.cap="GO -- FUSKO mixed shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_FUSKO_Mixed_shift.png"))
+```
+
+### TAF15KO
+
+```{r utr-go-taf-prox, fig.cap="GO -- TAF15KO proximal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_TAF15KO_Proximal_shift.png"))
+```
+
+```{r utr-go-taf-dist, fig.cap="GO -- TAF15KO distal shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_TAF15KO_Distal_shift.png"))
+```
+
+```{r utr-go-taf-mixed, fig.cap="GO -- TAF15KO mixed shifts"}
+include_img(file.path(utr3_dir, "05_go/PUD/condition_sets/GO_may16_TAF15KO_Mixed_shift.png"))
+```
+
+## GO Term Overlap
+
+```{r utr-go-upset-prox, fig.cap="GO UpSet -- proximal shifts"}
+include_img(file.path(utr3_dir, "06_go_overlap/PUD/may16/GO_UpSet_Proximal_shift.png"))
+```
+
+```{r utr-go-upset-dist, fig.cap="GO UpSet -- distal shifts"}
+include_img(file.path(utr3_dir, "06_go_overlap/PUD/may16/GO_UpSet_Distal_shift.png"))
+```
+
+```{r utr-go-upset-mixed, fig.cap="GO UpSet -- mixed shifts"}
+include_img(file.path(utr3_dir, "06_go_overlap/PUD/may16/GO_UpSet_Mixed_shift.png"))
+```
+
+---
+
+**Report generated:** `r Sys.Date()`
+
+**Analysis pipelines:** DE (DESeq2), AS (VAST-TOOLS), 3'UTR (PUD), ISMARA (TF activity)
