@@ -2,7 +2,7 @@
 
 ## render_all_reports.R
 ## Render the AS HTML report (and related integrated figures) using
-## the RNAseq_publish outputs and shared configuration.
+## the RNAseq outputs and shared configuration.
 
 suppressPackageStartupMessages({
   library(rmarkdown)
@@ -39,6 +39,7 @@ render(
   input  = report_rmd,
   output_format = "html_document",
   params = list(
+    shared_config_path = normalizePath(shared_config_path, mustWork = TRUE),
     as_output_dir = as_output_dir,
     de_output_dir = file.path(output_root, cfg_shared$outputs$de),
     utr3_output_dir = file.path(output_root, cfg_shared$outputs$utr3),

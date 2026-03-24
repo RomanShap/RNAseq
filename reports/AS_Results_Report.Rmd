@@ -17,6 +17,12 @@ output:
     df_print: kable
     self_contained: false
     keep_md: false
+params:
+  shared_config_path: "../shared/config.yml"
+  de_output_dir: null
+  as_output_dir: null
+  utr3_output_dir: null
+  ismara_output_dir: null
 ---
 
 ```{r setup, include=FALSE}
@@ -40,12 +46,12 @@ if (requireNamespace("kableExtra", quietly = TRUE)) {
   has_kableExtra <- FALSE
 }
 
-cfg <- read_yaml("/hdd/home/roman/RNAseq_publish/shared/config.yml")
+cfg <- read_yaml(params$shared_config_path)
 
-de_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/DE_output/output"
-as_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/AS_output/output"
-utr3_dir <- "/hdd/home/roman/FETseq/RNAseq_output/3utr_output/output"
-tf_dir   <- "/hdd/home/roman/FETseq/RNAseq_output/ismara_output/output/ISMARA"
+de_dir   <- file.path(params$de_output_dir, "output")
+as_dir   <- file.path(params$as_output_dir, "output")
+utr3_dir <- file.path(params$utr3_output_dir, "output")
+tf_dir   <- file.path(params$ismara_output_dir, "output", "ISMARA")
 
 report_dir <- dirname(knitr::current_input(dir = TRUE))
 figures_dir <- file.path(report_dir, "figures")

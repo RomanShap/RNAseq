@@ -1,4 +1,4 @@
-RNAseq_publish
+RNAseq
 ==============
 
 This repository bundles four R-based RNA-seq analysis pipelines into a single,
@@ -27,11 +27,12 @@ Outputs
 
 All pipelines write results under a unified output root:
 
-- `/hdd/home/roman/FETseq/RNAseq_publish_output/<PIPELINE>`
+- `/hdd/home/roman/FETseq/RNAseq_output/<PIPELINE_OUTPUT>`
 
-where `<PIPELINE>` is one of `DE`, `AS`, `UTR3`, `ISMARA`. The internal folder
-structure (e.g. `output/02_metrics`, `output/10_rbp_intersection`) mirrors the
-original project so downstream scripts and reports continue to work.
+where `<PIPELINE_OUTPUT>` is one of `DE_output`, `AS_output`, `3utr_output`,
+`ismara_output`. The internal folder structure (e.g. `output/02_metrics`,
+`output/10_rbp_intersection`) mirrors the original project so downstream scripts
+and reports continue to work.
 
 Global configuration
 --------------------
@@ -65,40 +66,40 @@ From within each pipeline directory:
 - **DE**:
 
   ```bash
-  cd DE_pipeline/scripts
-  Rscript DE_main.R ../shared/config.yml
+  cd RNAseq/DE_pipeline/scripts
+  Rscript DE_main.R ../../shared/config.yml
   ```
 
 - **AS**:
 
   ```bash
-  cd AS_pipeline/scripts
-  Rscript AS_main.R ../shared/config.yml
+  cd RNAseq/AS_pipeline/scripts
+  Rscript AS_main.R ../../shared/config.yml
   ```
 
 - **3′UTR**:
 
   ```bash
-  cd UTR3_pipeline/scripts
-  Rscript UTR3_main.R ../shared/config.yml
+  cd RNAseq/UTR3_pipeline/scripts
+  Rscript UTR3_main.R ../../shared/config.yml
   ```
 
 - **ISMARA**:
 
   ```bash
-  cd ISMARA_pipeline/scripts
-  Rscript ISMARA_main.R ../shared/config.yml
+  cd RNAseq/ISMARA_pipeline/scripts
+  Rscript ISMARA_main.R ../../shared/config.yml
   ```
 
 HTML report
 -----------
 
 Once the DE, AS, 3′UTR, and ISMARA pipelines have been run and their outputs
-are available under `/hdd/home/roman/FETseq/RNAseq_publish_output`, you can
+are available under `/hdd/home/roman/FETseq/RNAseq_output`, you can
 render the AS-focused HTML report with:
 
 ```bash
-cd RNAseq_publish/reports
+cd RNAseq/reports
 Rscript render_all_reports.R ../shared/config.yml
 ```
 

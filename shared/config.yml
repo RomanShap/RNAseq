@@ -5,10 +5,10 @@ project_roots:
   ismara: "/hdd/home/roman/FETseq/RNAseq_output/ismara_output"
 
 pipeline_roots:
-  de: "/hdd/home/roman/RNAseq_publish/DE_pipeline"
-  as: "/hdd/home/roman/RNAseq_publish/AS_pipeline"
-  utr3: "/hdd/home/roman/RNAseq_publish/UTR3_pipeline"
-  ismara: "/hdd/home/roman/RNAseq_publish/ISMARA_pipeline"
+  de: "/hdd/home/roman/RNAseq/DE_pipeline"
+  as: "/hdd/home/roman/RNAseq/AS_pipeline"
+  utr3: "/hdd/home/roman/RNAseq/UTR3_pipeline"
+  ismara: "/hdd/home/roman/RNAseq/ISMARA_pipeline"
 
 output_root: "/hdd/home/roman/FETseq/RNAseq_output"
 outputs:
@@ -49,7 +49,7 @@ colors:
 
 de:
   project_root: "/hdd/home/roman/FETseq/DE_output_cursor"
-  pipeline_root: "/hdd/home/roman/RNAseq_publish/DE_pipeline"
+  pipeline_root: "/hdd/home/roman/RNAseq/DE_pipeline"
   output_dir: "output"
   kallisto_dir: "/hdd/home/roman/FETseq/KallistoBootstrap"
   rds_dir: "resources/rds"
@@ -101,7 +101,7 @@ de:
 
 as:
   project_root: "/hdd/home/roman/FETseq/Alternative_splicing_pipeline_cursor_output2"
-  pipeline_root: "/hdd/home/roman/RNAseq_publish/AS_pipeline"
+  pipeline_root: "/hdd/home/roman/RNAseq/AS_pipeline"
   vast_tools_dir: "/hdd/home/roman/FETseq/vast_tools_results"
 
   expression_counts: "/hdd/home/roman/FETseq/Differential_expression/output/02_deseq/filtered_counts_matrix.rds"
@@ -171,7 +171,7 @@ as:
 
 utr3:
   project_root: "/hdd/home/roman/FETseq/3UTR_pipeline_cursor_output2"
-  pipeline_root: "/hdd/home/roman/RNAseq_publish/UTR3_pipeline"
+  pipeline_root: "/hdd/home/roman/RNAseq/UTR3_pipeline"
 
   input_dirs:
     may16: "/hdd/home/roman/FETseq/3UTR/may16"
@@ -230,7 +230,7 @@ utr3:
 
 ismara:
   project_root: "/hdd/home/roman/FETseq/ISMARA_pipeline_cursor_output"
-  pipeline_root: "/hdd/home/roman/RNAseq_publish/ISMARA_pipeline"
+  pipeline_root: "/hdd/home/roman/RNAseq/ISMARA_pipeline"
 
   ismara:
     activity_table: "/hdd/home/roman/FETseq/ISMARA/averaged_report/activity_table"

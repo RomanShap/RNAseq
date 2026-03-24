@@ -16,19 +16,19 @@ It expects the shared configuration file and will:
 
 - Load `shared/config.yml` (global paths, conditions, colors, thresholds).
 - Initialize the AS project root (`cfg_shared$project_roots$as`).
-- Write results under `/hdd/home/roman/FETseq/RNAseq_publish_output/AS`.
+- Write results under `/hdd/home/roman/FETseq/RNAseq_output/AS_output`.
 
 Typical usage:
 
 ```bash
-cd RNAseq_publish/AS_pipeline/scripts
-Rscript AS_main.R ../shared/config.yml
+cd RNAseq/AS_pipeline/scripts
+Rscript AS_main.R ../../shared/config.yml
 ```
 
 Configuration
 -------------
 
-- **Global**: `../shared/config.yml`
+- **Global**: `../../shared/config.yml`
   - `project_roots.as` – AS project root with `config/`, `logs/`, `output/`.
   - `output_root` and `outputs.as` – new AS output location.
   - `conditions` / `colors` – canonical condition names (`FUS`, `EWS`, `TAF`,

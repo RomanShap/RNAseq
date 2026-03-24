@@ -15,19 +15,19 @@ It expects the shared configuration file and will:
 
 - Load `shared/config.yml` (global paths, conditions, colors, thresholds).
 - Initialize the 3′UTR project root (`cfg_shared$project_roots$utr3`).
-- Write results under `/hdd/home/roman/FETseq/RNAseq_publish_output/UTR3`.
+- Write results under `/hdd/home/roman/FETseq/RNAseq_output/3utr_output`.
 
 Typical usage:
 
 ```bash
-cd RNAseq_publish/UTR3_pipeline/scripts
-Rscript UTR3_main.R ../shared/config.yml
+cd RNAseq/UTR3_pipeline/scripts
+Rscript UTR3_main.R ../../shared/config.yml
 ```
 
 Configuration
 -------------
 
-- **Global**: `../shared/config.yml`
+- **Global**: `../../shared/config.yml`
   - `project_roots.utr3` – 3′UTR project root with `config/`, `logs/`, `output/`.
   - `output_root` and `outputs.utr3` – new 3′UTR output location.
   - `conditions` / `colors` – canonical condition names (`FUS`, `EWS`, `TAF`,

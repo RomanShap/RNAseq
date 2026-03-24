@@ -16,19 +16,19 @@ It expects the shared configuration file and will:
 
 - Load `shared/config.yml` (global paths, conditions, colors, thresholds).
 - Initialize the ISMARA project root (`cfg_shared$project_roots$ismara`).
-- Write results under `/hdd/home/roman/FETseq/RNAseq_publish_output/ISMARA`.
+- Write results under `/hdd/home/roman/FETseq/RNAseq_output/ismara_output`.
 
 Typical usage:
 
 ```bash
-cd RNAseq_publish/ISMARA_pipeline/scripts
-Rscript ISMARA_main.R ../shared/config.yml
+cd RNAseq/ISMARA_pipeline/scripts
+Rscript ISMARA_main.R ../../shared/config.yml
 ```
 
 Configuration
 -------------
 
-- **Global**: `../shared/config.yml`
+- **Global**: `../../shared/config.yml`
   - `project_roots.ismara` – ISMARA project root with `config/`, `logs/`, `output/`.
   - `output_root` and `outputs.ismara` – new ISMARA output location.
   - `conditions` / `colors` – canonical condition names (`FUS`, `EWS`, `TAF`,
