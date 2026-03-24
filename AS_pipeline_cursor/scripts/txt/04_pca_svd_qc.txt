@@ -1,0 +1,456 @@
+
+
+# 04_pca_svd_qc.R
+#
+# Step 4: PCA / SVD QC on PSI matrices
+#  - PSI used directly (no log transform)
+#  - no MV / dPSI prefiltering
+#  - na.omit on events
+#  - optional PC1 subtraction
+#  - scree plots computed on residual variance
+#  - PLUS: per-condition PC mean ± SD plots 
+
+message("Step 04: PCA / SVD QC")
+
+## ----------------------------------------------------------------------
+## Guard
+## ----------------------------------------------------------------------
+
+if (!isTRUE(cfg$pca$enabled)) {
+  message("PCA/SVD disabled in config; skipping step 04")
+  return(invisible(NULL))
+}
+
+## ----------------------------------------------------------------------
+## Output directory
+## ----------------------------------------------------------------------
+
+step_output <- file.path(PROJECT_ROOT, "output", "04_pca")
+if (!dir.exists(step_output)) dir.create(step_output, recursive = TRUE)
+
+## ----------------------------------------------------------------------
+## Inputs
+## ----------------------------------------------------------------------
+
+if (!exists("PSI_MATRIX", envir = .GlobalEnv)) {
+  stop("PSI_MATRIX not found. Run step 01 first.")
+}
+psi_mat <- get("PSI_MATRIX", envir = .GlobalEnv)
+
+## sample_info must match PSI columns
+sample_info <- data.frame(
+  sample    = unlist(cfg$sets),
+  condition = rep(names(cfg$sets), lengths(cfg$sets)),
+  stringsAsFactors = FALSE
+)
+rownames(sample_info) <- sample_info$sample
+
+## ----------------------------------------------------------------------
+## Helpers
+## ----------------------------------------------------------------------
+
+subtract_pc1 <- function(mat) {
+  sv <- svd(mat)
+  u1 <- sv$u[, 1, drop = FALSE]
+  v1 <- sv$v[, 1, drop = FALSE]
+  d1 <- sv$d[1]
+  mat - (u1 %*% t(v1)) * d1
+}
+
+svd_variance_df <- function(svd_obj) {
+  v <- (svd_obj$d ^ 2)
+  v <- v / sum(v)
+  data.frame(
+    Component          = seq_along(v),
+    ExplainedVariance  = v,
+    CumulativeVariance = cumsum(v)
+  )
+}
+
+plot_svd_pc_means <- function(scores_df, pc_col, etype, outpath, palette = NULL) {
+  # scores_df: Sample, Condition, PC1..PCn
+  df <- scores_df[, c("Condition", pc_col), drop = FALSE]
+  colnames(df) <- c("Condition", "Score")
+
+  sum_df <- df |>
+    dplyr::group_by(Condition) |>
+    dplyr::summarise(
+      mean_score = mean(Score, na.rm = TRUE),
+      sd_score   = stats::sd(Score, na.rm = TRUE),
+      .groups    = "drop"
+    )
+
+  p <- ggplot2::ggplot(sum_df, ggplot2::aes(x = Condition, y = mean_score, color = Condition)) +
+    ggplot2::geom_point(size = 3) +
+    ggplot2::geom_errorbar(
+      ggplot2::aes(ymin = mean_score - sd_score, ymax = mean_score + sd_score),
+      width = 0.15
+    ) +
+    ggplot2::labs(
+      title = sprintf("Mean of %s by Condition (SVD, %s)", pc_col, etype),
+      x = "Condition",
+      y = sprintf("%s score", pc_col),
+      color = "Condition"
+    ) +
+    ggplot2::theme_bw()
+
+  if (!is.null(palette)) {
+    p <- p + ggplot2::scale_color_manual(values = palette)
+  }
+
+  ggplot2::ggsave(outpath, p, width = 6, height = 5)
+}
+
+## ----------------------------------------------------------------------
+## Event types
+## ----------------------------------------------------------------------
+
+event_types <- c("EX", "INT", "ALTA", "ALTD")
+
+## ---------------------------------------------------------------------------
+## Collect variance explained (for the heatmap summary at the end)
+## ---------------------------------------------------------------------------
+pca_var_expl <- list()
+svd_var_expl <- list()
+
+## ---------------------------------------------------------------------------
+## Helper: heatmap of variance explained (rows = datasets, cols = PCs)
+## ---------------------------------------------------------------------------
+save_variance_explained_heatmap <- function(var_list,
+                                            out_png,
+                                            title,
+                                            dataset_prefix = "VAST-TOOLS",
+                                            max_pcs = NULL,
+                                            digits = 1L) {
+  var_list <- var_list[!vapply(var_list, is.null, logical(1))]
+  if (!length(var_list)) return(invisible(NULL))
+
+  if (!requireNamespace("ggplot2", quietly = TRUE)) stop("Package 'ggplot2' is required.")
+  if (!requireNamespace("scales",  quietly = TRUE)) stop("Package 'scales' is required.")
+
+  lens  <- vapply(var_list, length, integer(1))
+  n_pcs <- max(lens)
+  if (!is.null(max_pcs) && is.finite(max_pcs)) n_pcs <- min(n_pcs, as.integer(max_pcs))
+  pc_levels <- paste0("PC", seq_len(n_pcs))
+
+  rows <- lapply(names(var_list), function(nm) {
+    v <- as.numeric(var_list[[nm]])
+    if (length(v) < n_pcs) v <- c(v, rep(NA_real_, n_pcs - length(v)))
+    if (length(v) > n_pcs) v <- v[seq_len(n_pcs)]
+    data.frame(dataset = nm, pc = pc_levels, var = v, stringsAsFactors = FALSE)
+  })
+  df <- do.call(rbind, rows)
+
+  if (!is.null(dataset_prefix) && nzchar(dataset_prefix)) {
+    df$dataset <- paste(dataset_prefix, df$dataset)
+  }
+
+  dataset_order <- unique(df$dataset)
+  df$dataset <- factor(df$dataset, levels = rev(dataset_order))
+  df$pc      <- factor(df$pc, levels = pc_levels)
+
+  df$label <- ifelse(
+    is.na(df$var),
+    "",
+    sprintf(paste0("%.", as.integer(digits), "f%%"), 100 * df$var)
+  )
+
+  p <- ggplot2::ggplot(df, ggplot2::aes(x = pc, y = dataset, fill = var)) +
+    ggplot2::geom_tile(color = "white", linewidth = 0.3) +
+    ggplot2::geom_text(ggplot2::aes(label = label), size = 3) +
+    ggplot2::scale_fill_gradient(
+      name   = "Variance explained",
+      low    = "white",
+      high   = "#FDBF00",
+      limits = c(0, 1),
+      labels = scales::label_percent(accuracy = 1),
+      na.value = "grey95"
+    ) +
+    ggplot2::labs(title = title, x = NULL, y = NULL) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(
+      panel.grid  = ggplot2::element_blank(),
+      plot.title  = ggplot2::element_text(face = "bold"),
+      axis.text.x = ggplot2::element_text(size = 10),
+      axis.text.y = ggplot2::element_text(size = 10)
+    )
+
+  w <- max(7, 0.55 * n_pcs)
+  h <- max(2.5, 0.55 * length(dataset_order) + 1)
+
+  ggplot2::ggsave(out_png, p, width = w, height = h, dpi = 300)
+  invisible(out_png)
+}
+
+
+for (etype in event_types) {
+
+  message("Processing event type: ", etype)
+
+  ## Select events by VAST prefix
+  idx <- grepl(paste0("^Hsa", etype), rownames(psi_mat))
+  mat <- psi_mat[idx, , drop = FALSE]
+
+  if (nrow(mat) < 2 || ncol(mat) < 2) {
+    warning("Skipping ", etype, ": not enough events/samples")
+    next
+  }
+
+  ## --------------------------------------------------------------------
+  ## Legacy cleaning
+  ## --------------------------------------------------------------------
+
+  # Drop rows with any NA (legacy na.omit behaviour)
+  mat <- stats::na.omit(mat)
+
+  # Drop zero-variance events
+  rv <- apply(mat, 1, var)
+  mat <- mat[is.finite(rv) & rv > 0, , drop = FALSE]
+
+  if (nrow(mat) < 2) {
+    warning("Skipping ", etype, ": no variable events after filtering")
+    next
+  }
+
+  ## --------------------------------------------------------------------
+  ## PCA (PSI directly, no transform)
+  ## --------------------------------------------------------------------
+
+  pca_res <- tryCatch(
+    prcomp(t(mat), center = TRUE, scale. = TRUE),
+    error = function(e) {
+      warning("PCA failed for ", etype, ": ", conditionMessage(e))
+      NULL
+    }
+  )
+
+  if (!is.null(pca_res)) {
+    var_expl <- (pca_res$sdev ^ 2) / sum(pca_res$sdev ^ 2)
+
+    scores <- data.frame(
+      Sample    = rownames(pca_res$x),
+      PC1       = pca_res$x[, 1],
+      PC2       = pca_res$x[, 2],
+      Condition = sample_info[rownames(pca_res$x), "condition"],
+      stringsAsFactors = FALSE
+    )
+
+    ## Replicate labels (prefer trailing _<number>, fallback to per-condition index)
+    scores$Replicate <- sub(".*_(\\d+)$", "\\1", scores$Sample)
+
+    no_match <- scores$Replicate == scores$Sample
+    if (any(no_match)) {
+      scores$Replicate[no_match] <- ave(
+        scores$Sample[no_match],
+        scores$Condition[no_match],
+        FUN = function(x) as.character(seq_along(x))
+      )
+    }
+
+    scores$Replicate <- as.character(scores$Replicate)
+
+    p_pca <- ggplot2::ggplot(scores, ggplot2::aes(PC1, PC2, color = Condition)) +
+      ggplot2::geom_point(size = 3) +
+      ggplot2::geom_text(
+        ggplot2::aes(label = Replicate),
+        vjust = -0.9,
+        size = 3,
+        show.legend = FALSE
+      ) +
+      ggplot2::labs(
+        title = sprintf("PCA (PSI) – %s", etype),
+        x = sprintf("PC1 (%.1f%%)", 100 * var_expl[1]),
+        y = sprintf("PC2 (%.1f%%)", 100 * var_expl[2])
+      ) +
+      ggplot2::theme_bw()
+
+
+    if (!is.null(cfg$colors)) {
+      p_pca <- p_pca + ggplot2::scale_color_manual(values = cfg$colors)
+    }
+
+    ggplot2::ggsave(
+      file.path(step_output, sprintf("PCA_%s_PC1_PC2.png", etype)),
+      p_pca, width = 6, height = 4
+    )
+
+    saveRDS(
+      list(pca = pca_res, variance = var_expl),
+      file.path(step_output, sprintf("PCA_%s.rds", etype))
+    )
+    pca_var_expl[[etype]] <- pca_res$var_expl
+  }
+
+  ## --------------------------------------------------------------------
+  ## SVD
+  ## --------------------------------------------------------------------
+
+  if (!isTRUE(cfg$pca$svd$enabled)) next
+
+  mat_for_svd <- mat
+  used_residual <- FALSE
+
+  if (isTRUE(cfg$pca$svd$subtract_pc1)) {
+    mat_for_svd <- subtract_pc1(mat_for_svd)
+    used_residual <- TRUE
+  }
+
+  svd_res <- svd(mat_for_svd)
+
+  ## Scree on RESIDUAL variance (always)
+  var_df <- svd_variance_df(svd_res)
+
+  p_scree <- ggplot2::ggplot(var_df, ggplot2::aes(Component, ExplainedVariance)) +
+    ggplot2::geom_col(fill = "grey60") +
+    ggplot2::geom_line(group = 1) +
+    ggplot2::geom_point() +
+    ggplot2::labs(
+      title = sprintf("SVD scree (residual variance) – %s", etype),
+      x = "Component",
+      y = "Variance explained"
+    ) +
+    ggplot2::theme_minimal()
+
+  ggplot2::ggsave(
+    file.path(step_output, sprintf("SVD_scree_%s.png", etype)),
+    p_scree, width = 6, height = 4
+  )
+
+  ## Sample scores (use V * D to match “projections” style)
+  # mat_for_svd is events x samples
+  # svd_res$v is samples x components
+  # mat_for_svd is events x samples -> sample names are the column names
+  sample_names <- colnames(mat_for_svd)
+
+  # Ensure we have exactly one name per row in V
+  if (is.null(sample_names) || length(sample_names) != nrow(svd_res$v)) {
+    stop("SVD sample name mismatch: colnames(mat_for_svd) must match nrow(svd_res$v).")
+  }
+
+  # Sample scores: use V * D (projections)
+  scores_mat <- sweep(svd_res$v, 2, svd_res$d, `*`)
+  colnames(scores_mat) <- paste0("PC", seq_len(ncol(scores_mat)))
+  rownames(scores_mat) <- sample_names
+
+  # Align conditions
+  if (!all(sample_names %in% rownames(sample_info))) {
+    missing <- setdiff(sample_names, rownames(sample_info))
+    stop("sample_info is missing these samples: ", paste(missing, collapse = ", "))
+  }
+
+  sample_scores <- data.frame(
+    Sample    = sample_names,
+    scores_mat,
+    Condition = sample_info[sample_names, "condition"],
+    stringsAsFactors = FALSE
+  )
+  ## Replicate labels (prefer trailing _<number>, fallback to per-condition index)
+  sample_scores$Replicate <- sub(".*_(\\d+)$", "\\1", sample_scores$Sample)
+
+  no_match <- sample_scores$Replicate == sample_scores$Sample
+  if (any(no_match)) {
+    sample_scores$Replicate[no_match] <- ave(
+      sample_scores$Sample[no_match],
+      sample_scores$Condition[no_match],
+      FUN = function(x) as.character(seq_along(x))
+    )
+  }
+
+  sample_scores$Replicate <- as.character(sample_scores$Replicate)
+
+  ## Optional SVD scatter (PC1 vs PC2)
+  if (ncol(scores_mat) >= 2) {
+    p_svd_scatter <- ggplot2::ggplot(sample_scores, ggplot2::aes(PC1, PC2, color = Condition)) +
+      ggplot2::geom_point(size = 3) +
+      ggplot2::geom_text(
+        ggplot2::aes(label = Replicate),
+        vjust = -0.9,
+        size = 3,
+        show.legend = FALSE
+      ) +
+      ggplot2::labs(
+        title = sprintf("SVD sample scores (PSI, %s)", etype),
+        x = "PC1 score",
+        y = "PC2 score"
+      ) +
+      ggplot2::theme_bw()
+
+
+    if (!is.null(cfg$colors)) {
+      p_svd_scatter <- p_svd_scatter + ggplot2::scale_color_manual(values = cfg$colors)
+    }
+
+    ggplot2::ggsave(
+      file.path(step_output, sprintf("SVD_%s_PC1_PC2.png", etype)),
+      p_svd_scatter, width = 6, height = 4
+    )
+  }
+
+  ## Mean ± SD plots per condition (the missing part you want)
+  comps_to_plot <- cfg$pca$svd$components_to_plot
+  if (is.null(comps_to_plot)) {
+    # default: first 5 PCs or all if fewer
+    comps_to_plot <- seq_len(min(5L, ncol(scores_mat)))
+  } else {
+    comps_to_plot <- as.integer(comps_to_plot)
+    comps_to_plot <- comps_to_plot[is.finite(comps_to_plot)]
+    comps_to_plot <- comps_to_plot[comps_to_plot >= 1L & comps_to_plot <= ncol(scores_mat)]
+    if (!length(comps_to_plot)) {
+      comps_to_plot <- seq_len(min(5L, ncol(scores_mat)))
+    }
+  }
+
+  for (comp in comps_to_plot) {
+    pc_col <- paste0("PC", comp)
+    outpath <- file.path(step_output, sprintf("SVD_%s_means_%s.png", pc_col, etype))
+
+    plot_svd_pc_means(
+      scores_df = sample_scores,
+      pc_col    = pc_col,
+      etype     = etype,
+      outpath   = outpath,
+      palette   = cfg$colors
+    )
+  }
+
+  saveRDS(
+    list(
+      svd            = svd_res,
+      variance       = var_df,
+      sample_scores  = sample_scores,
+      residual_used  = used_residual
+    ),
+    file.path(step_output, sprintf("SVD_%s.rds", etype))
+  )
+  svd_var_expl[[etype]] <- svd_res$variance_full$ExplainedVariance
+
+}
+
+## ---------------------------------------------------------------------------
+## Summary heatmaps: variance explained across event types
+## ---------------------------------------------------------------------------
+
+if (length(pca_var_expl)) {
+  out_png <- file.path(step_output, "PCA_variance_explained_heatmap.png")
+  save_variance_explained_heatmap(
+    var_list = pca_var_expl,
+    out_png  = out_png,
+    title    = "PCA variance explained per dataset"
+  )
+  message("Saved PCA variance explained heatmap: ", out_png)
+}
+
+if (length(svd_var_expl)) {
+  out_png <- file.path(step_output, "SVD_variance_explained_heatmap.png")
+  save_variance_explained_heatmap(
+    var_list = svd_var_expl,
+    out_png  = out_png,
+    title    = "SVD variance explained per dataset"
+  )
+  message("Saved SVD variance explained heatmap: ", out_png)
+}
+
+
+message("Step 04 completed ")
+
+stop("Step 04 completed ")

@@ -1,0 +1,284 @@
+# 01_read_filter_splicing.R
+#
+# Step 1: Read and filter VAST-TOOLS splicing tables.
+#
+# Outputs:
+# - Per-condition filtered KO-vs-WT diff tables (for AS analysis)
+# - A PSI matrix from the VAST inclusion table (for PCA/SVD QC)
+#
+# Key design:
+# - MV/ΔPSI filtering applies ONLY to diff tables (never to the inclusion PSI table).
+# - Expression filtering uses DE output (expression_counts RDS) as a counts matrix:
+#   keep genes expressed in ALL KO groups (default: all groups in cfg$sets except WT/CTRL).
+# - Expression filtering can be toggled independently for diff tables vs PSI matrix.
+
+message("Step 01: Reading and filtering splicing tables")
+
+## ----------------------------------------------------------------------
+## Create output directory for this step
+## ----------------------------------------------------------------------
+
+step_output <- file.path(PROJECT_ROOT, "output", "01_filter")
+if (!dir.exists(step_output)) dir.create(step_output, recursive = TRUE)
+
+## ----------------------------------------------------------------------
+## Read VAST-TOOLS tables
+## ----------------------------------------------------------------------
+
+vast_dir <- cfg$vast_tools_dir
+sample_sets <- cfg$sets
+
+# Diff tables (per KO vs WT) for dPSI / MV filtering
+tables <- read_vast_tools_tables(vast_dir, sample_sets)
+
+# Global inclusion table (PSI per sample) for building the PSI matrix
+inclusion_df <- read_vast_inclusion_table(vast_dir)
+
+## ----------------------------------------------------------------------
+## Config switches (explicit)
+## ----------------------------------------------------------------------
+
+# Diff tables (AS analysis)
+diff_enable_mv_dpsi  <- isTRUE(cfg$splicing_filter$enable_mv_dpsi)
+diff_enable_expr_all <- isTRUE(cfg$splicing_filter$enable_expression_all_groups)
+
+# PSI matrix (QC)
+psi_enable_expr_all  <- isTRUE(cfg$pca$enable_expression_all_groups)
+
+# If TRUE: restrict PSI rows to event union from filtered diff tables
+# Backward compatibility: also accept cfg$pca$filter if it exists.
+psi_restrict_events  <- isTRUE(cfg$pca$restrict_to_filtered_events) #|| isTRUE(cfg$pca$filter)
+
+# Optional expression-rule parameters (default: very permissive)
+expr_min_count <- 1L
+expr_min_reps  <- 1L
+if (!is.null(cfg$expression_filter) && !is.null(cfg$expression_filter$min_count)) {
+  expr_min_count <- as.integer(cfg$expression_filter$min_count)
+}
+if (!is.null(cfg$expression_filter) && !is.null(cfg$expression_filter$min_reps)) {
+  expr_min_reps <- as.integer(cfg$expression_filter$min_reps)
+}
+
+## ----------------------------------------------------------------------
+## Compute "genes expressed in ALL KO groups" once (only if needed)
+## ----------------------------------------------------------------------
+
+genes_all_diff <- NULL
+genes_all_psi  <- NULL
+
+need_expr <- diff_enable_expr_all || psi_enable_expr_all
+
+if (need_expr) {
+  expr_file <- cfg$expression_counts
+  if (is.null(expr_file) || !file.exists(expr_file)) {
+    stop("Expression filtering is enabled but expression_counts file is missing: ", expr_file)
+  }
+
+  message(sprintf("Loading expression object from %s", expr_file))
+  expr_obj <- readRDS(expr_file)
+
+  # Determine ID type expected by diff tables
+  first_df <- tables[[1L]]
+  diff_gene_col <- intersect(c("GENE", "GeneName", "GENEID"), names(first_df))
+  if (!length(diff_gene_col)) {
+    stop("No gene column found in diff tables (expected one of: GENE, GeneName, GENEID).")
+  }
+  diff_gene_col <- diff_gene_col[1L]
+  diff_id_type <- guess_gene_id_type(first_df[[diff_gene_col]])
+
+  # Determine ID type expected by inclusion table
+  psi_gene_col <- intersect(c("GENE", "GeneName", "GENEID"), names(inclusion_df))
+  if (!length(psi_gene_col)) {
+    stop("No gene column found in inclusion table (expected one of: GENE, GeneName, GENEID).")
+  }
+  psi_gene_col <- psi_gene_col[1L]
+  psi_id_type <- guess_gene_id_type(inclusion_df[[psi_gene_col]])
+
+  # Default: require expression in ALL KO groups (non-WT groups in cfg$sets)
+  required_groups <- setdiff(names(cfg$sets), c("WT", "Control", "CTRL"))
+
+  if (diff_enable_expr_all) {
+    genes_all_diff <- get_expressed_genes_all_groups(
+      expr_obj         = expr_obj,
+      sets             = cfg$sets,
+      id_type_out      = diff_id_type,
+      required_groups  = required_groups,
+      min_count        = expr_min_count,
+      min_reps         = expr_min_reps
+    )
+    message("Genes expressed in ALL required KO groups (diff tables): ", length(genes_all_diff))
+  }
+ 
+  if (psi_enable_expr_all) {
+    if (!is.null(genes_all_diff) && identical(diff_id_type, psi_id_type)) {
+      genes_all_psi <- genes_all_diff
+    } else {
+      genes_all_psi <- get_expressed_genes_all_groups(
+        expr_obj         = expr_obj,
+        sets             = cfg$sets,
+        id_type_out      = psi_id_type,
+        required_groups  = required_groups,
+        min_count        = expr_min_count,
+        min_reps         = expr_min_reps
+      )
+    }
+    message("Genes expressed in ALL required KO groups (PSI matrix): ", length(genes_all_psi))
+  }
+}
+
+## ----------------------------------------------------------------------
+## Apply filtering to each condition (diff tables)
+## ----------------------------------------------------------------------
+
+filtered_tables <- list()
+
+for (cond in names(tables)) {
+  df <- tables[[cond]]
+  message(sprintf("Filtering splicing events for %s", cond))
+
+  filtered <- filter_diff_table(
+    df                     = df,
+    enable_mv_dpsi         = diff_enable_mv_dpsi,
+    mv_threshold           = cfg$splicing_filter$mv_threshold,
+    dpsi_threshold         = cfg$splicing_filter$dpsi_threshold,
+    enable_expr_all_groups = diff_enable_expr_all,
+    genes_all_groups       = genes_all_diff,
+    min_valid_calls        = cfg$splicing_filter$min_valid_calls,
+    gene_col               = "GENE"
+  )
+
+  filtered_tables[[cond]] <- filtered
+
+  out_tsv <- file.path(step_output, sprintf("%s_filtered_events.tsv", cond))
+  readr::write_tsv(filtered, out_tsv)
+  message(sprintf("Written filtered events for %s to %s", cond, out_tsv))
+}
+
+## Save combined filtered tables as RDS ---------------------------------------
+
+filtered_rds_path <- file.path(step_output, "filtered_splicing_tables.rds")
+saveRDS(filtered_tables, filtered_rds_path)
+message(sprintf("Saved filtered tables to %s", filtered_rds_path))
+
+## ----------------------------------------------------------------------
+## Build combined PSI matrix (for PCA/SVD QC)
+## ----------------------------------------------------------------------
+
+# All sample IDs across all conditions
+all_samples <- unique(unlist(sample_sets, use.names = FALSE))
+
+# Decide which rows (events) to keep for the PSI matrix
+# NOTE: This does NOT apply MV/ΔPSI thresholds. It only optionally restricts
+# rows to event IDs that survived diff-table filtering (if enabled).
+if (isTRUE(psi_restrict_events)) {
+  message("Restricting PSI matrix to events that survived diff-table filtering (union across conditions)")
+
+  event_union <- unique(unlist(lapply(filtered_tables, function(x) x$EVENT)))
+  event_union <- event_union[!is.na(event_union)]
+
+  if (!length(event_union)) {
+    warning("No events survived diff-table filtering; PSI matrix will be empty.")
+    df_psi <- inclusion_df[0, , drop = FALSE]
+  } else {
+    df_psi <- inclusion_df %>%
+      dplyr::filter(EVENT %in% event_union)
+  }
+} else {
+  message("Building PSI matrix from full inclusion table (no event restriction)")
+  df_psi <- inclusion_df
+}
+
+# Expression filter for PSI matrix (genes expressed in ALL required KO groups)
+if (isTRUE(psi_enable_expr_all)) {
+  if (is.null(genes_all_psi) || !length(genes_all_psi)) {
+    stop("PSI expression filter enabled but genes_all_psi is empty.")
+  }
+
+  gene_col_incl <- intersect(c("GENE", "GeneName", "GENEID"), names(df_psi))
+  if (!length(gene_col_incl)) {
+    stop("No gene column found in inclusion table (expected one of: GENE, GeneName, GENEID).")
+  }
+  gene_col_incl <- gene_col_incl[1L]
+
+  before_n <- nrow(df_psi)
+  df_psi <- df_psi %>%
+    dplyr::filter(.data[[gene_col_incl]] %in% genes_all_psi)
+
+  message(sprintf(
+    "PSI matrix expression filter (genes expressed in ALL required KO groups): keeping %d/%d events",
+    nrow(df_psi), before_n
+  ))
+}
+
+# If there are no rows after selection, return an empty matrix
+if (!nrow(df_psi)) {
+  psi_mat <- matrix(nrow = 0, ncol = 0)
+
+} else {
+  if (!"EVENT" %in% names(df_psi)) {
+    stop("Inclusion table must contain an EVENT column to build PSI matrix.")
+  }
+
+  # For each sample ID, pick the corresponding PSI column (exclude -Q quality cols)
+  selected_cols <- list()
+
+  for (sid in all_samples) {
+    sid <- as.character(sid)
+
+    # 1) Prefer columns that END with the sample ID (e.g. SHSY5Y_EWSR1KO_1)
+    matches <- grep(paste0(sid, "$"), names(df_psi), value = TRUE)
+
+    # 2) Drop any quality columns (defensive)
+    matches <- matches[!grepl("-Q$", matches)]
+
+    # 3) If still nothing, fall back to "contains sid", excluding -Q
+    if (!length(matches)) {
+      matches <- grep(sid, names(df_psi), value = TRUE)
+      matches <- matches[!grepl("-Q$", matches)]
+    }
+
+    if (length(matches) > 1L) {
+      warning(sprintf(
+        "Multiple PSI columns matched sample %s (%s); using first.",
+        sid, paste(matches, collapse = ", ")
+      ))
+    }
+
+    if (length(matches)) {
+      selected_cols[[sid]] <- matches[1L]
+    } else {
+      warning(sprintf("No PSI column found for sample %s", sid))
+    }
+  }
+  
+  if (!length(selected_cols)) {
+    warning("No PSI columns matched any sample IDs; PSI matrix will be empty.")
+    psi_mat <- matrix(nrow = 0, ncol = 0)
+
+  } else {
+    sub_df <- df_psi %>%
+      dplyr::select(EVENT, dplyr::all_of(unlist(selected_cols)))
+
+    colnames(sub_df) <- c("EVENT", names(selected_cols))
+
+    psi_matrix <- sub_df %>% dplyr::arrange(EVENT)
+    event_ids  <- psi_matrix$EVENT
+    psi_matrix <- psi_matrix %>% dplyr::select(-EVENT)
+
+    psi_mat <- as.matrix(psi_matrix)
+    rownames(psi_mat) <- event_ids
+  }
+}
+
+# Save PSI matrix
+psi_rds_path <- file.path(step_output, "filtered_psi_matrix.rds")
+saveRDS(psi_mat, psi_rds_path)
+message(sprintf("Saved filtered PSI matrix to %s", psi_rds_path))
+
+## ----------------------------------------------------------------------
+## Return objects to global environment for subsequent steps
+## ----------------------------------------------------------------------
+
+assign("FILTERED_EVENTS", filtered_tables, envir = .GlobalEnv)
+assign("PSI_MATRIX", psi_mat, envir = .GlobalEnv)
+message("Step 01 completed")
