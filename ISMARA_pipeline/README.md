@@ -42,6 +42,7 @@ Outputs
 Key subdirectories under the ISMARA output folder:
 
 - `02_pca_svd_qc/` – PCA/SVD QC plots on the TF activity matrix.
+- `02_pca_svd_qc/motif_maps/fig3_core_networks/` – core motif–motif networks and shared-GO overlays (steps 12–13); **step 14** builds the draggable **`_shared_GO_terms_interactive.html`** (visNetwork).
 - `03_diff_TF/` – TF differential activity tables and overlap plots.
 - `03_diff_TF/GO/` – GO enrichment plots for TFs per condition.
 - `03_diff_TF/rbp_tf_analysis/` – RBP-focused ISMARA summaries and plots.

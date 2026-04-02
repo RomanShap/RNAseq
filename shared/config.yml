@@ -233,8 +233,8 @@ ismara:
   pipeline_root: "/hdd/home/roman/RNAseq/ISMARA_pipeline"
 
   ismara:
-    activity_table: "/hdd/home/roman/FETseq/ISMARA/averaged_report/activity_table"
-    delta_table: "/hdd/home/roman/FETseq/ISMARA/averaged_report/delta_table"
+    activity_table: "/hdd/home/roman/FETseq/ISMARA/report/ismara_report/activity_table"
+    delta_table: "/hdd/home/roman/FETseq/ISMARA/report/ismara_report/delta_table"
     wt_condition: "WT"
     z_threshold: 1.5
 
@@ -249,7 +249,7 @@ ismara:
     max_components: 5
 
   go:
-    ismara_tsv: "/hdd/home/roman/FETseq/ISMARA/GO_ISMARA_parsed.tsv"
+    ismara_tsv: "/hdd/home/roman/FETseq/ISMARA/report/GO_ISMARA_parsed.tsv"
     ontology: "ALL"
     padj: 0.05
     q_value: 0.2
@@ -258,9 +258,9 @@ ismara:
     count_max: 500
     top_n: 5
     go_with_genes:
-      FUS:    "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/FUS/GO_ISMARA_parsed_FUS_with_genes.tsv"
-      EWSR1:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/EWSR1/GO_ISMARA_parsed_EWSR1_with_genes.tsv"
-      TAF15:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/TAF15/GO_ISMARA_parsed_TAF15_with_genes.tsv"
+      FUS:    "/hdd/home/roman/FETseq/ISMARA/report/GO_FUS_from_ISMARA_with_genes.tsv"
+      EWSR1:  "/hdd/home/roman/FETseq/ISMARA/report/GO_EWS_from_ISMARA_with_genes.tsv"
+      TAF15:  "/hdd/home/roman/FETseq/ISMARA/report/GO_TAF_from_ISMARA_with_genes.tsv"
     targets_dirs:
       FUS:    "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/FUS/targets_0.0"
       EWSR1:  "/hdd/home/roman/FETseq/ISMARA_FET_averaged_separately/EWSR1/targets_0.0"

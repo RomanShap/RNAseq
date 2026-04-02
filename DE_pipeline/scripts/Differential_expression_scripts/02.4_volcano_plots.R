@@ -49,20 +49,30 @@ for (cond in conds) {
   )
   
   # Create volcano plot
+  padj_cut_y <- -log10(DE_PADJ)
+  lfc_lab    <- format(DE_LFC, trim = TRUE, scientific = FALSE)
+  padj_lab   <- format(DE_PADJ, trim = TRUE, scientific = FALSE)
+  
   p <- ggplot2::ggplot(res_df, ggplot2::aes(x = log2FoldChange, y = log10_padj, color = Significance)) +
     ggplot2::geom_point(alpha = 0.6, size = 0.8) +
     ggplot2::scale_color_manual(values = sig_colors) +
-    ggplot2::geom_hline(yintercept = -log10(DE_PADJ), linetype = "dashed", color = "black", alpha = 0.5) +
+    ggplot2::geom_hline(yintercept = padj_cut_y, linetype = "dashed", color = "black", alpha = 0.5) +
     ggplot2::geom_vline(xintercept = c(-DE_LFC, DE_LFC), linetype = "dashed", color = "black", alpha = 0.5) +
+    # Threshold labels (placed at plot edges so they read like axis labels)
+    ggplot2::annotate("text", x = -DE_LFC, y = -Inf, label = paste0("-", lfc_lab), vjust = -0.6, size = 3) +
+    ggplot2::annotate("text", x =  DE_LFC, y = -Inf, label = lfc_lab,            vjust = -0.6, size = 3) +
+    ggplot2::annotate("text", x = -Inf,    y = padj_cut_y, label = padj_lab,     hjust = -0.2, vjust = -0.4, size = 3) +
     ggplot2::labs(
       title = sprintf("Volcano Plot: %s vs %s", cond, ref_level),
       x = "log2 Fold Change",
       y = "-log10(adjusted p-value)",
       color = "Significance"
     ) +
+    ggplot2::coord_cartesian(clip = "off") +
     ggplot2::theme_minimal() +
     ggplot2::theme(
       plot.title = ggplot2::element_text(size = 14, face = "bold", hjust = 0.5),
+      plot.margin = ggplot2::margin(5.5, 20, 20, 20),
       legend.position = "right"
     )
   

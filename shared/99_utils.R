@@ -1198,6 +1198,7 @@ plot_svd_component_means <- function(svd_result,
                                      component = 1L,
                                      palette   = NULL,
                                      title     = NULL,
+                                     variance_explained = NULL,
                                      point_size = 4,
                                      errorbar_width = 0.22,
                                      errorbar_linewidth = 1.0,
@@ -1238,6 +1239,9 @@ plot_svd_component_means <- function(svd_result,
     title <- sprintf("Mean of %s by Condition", comp_name)
   }
   y_lab <- sprintf("Component %s Value", comp_name)
+  if (!is.null(variance_explained) && is.finite(variance_explained) && variance_explained >= 0) {
+    y_lab <- sprintf("%s (%.1f%% variance)", y_lab, 100 * variance_explained)
+  }
 
   p <- ggplot2::ggplot(
     summary_df,

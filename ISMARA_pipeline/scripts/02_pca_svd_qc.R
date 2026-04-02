@@ -152,12 +152,20 @@ if (do_svd) {
   max_comp <- min(max_comp, n_comp)
 
   for (pc in seq_len(max_comp)) {
+    var_pc <- NA_real_
+    if (!is.null(variance_df_to_plot) &&
+        is.data.frame(variance_df_to_plot) &&
+        "ExplainedVariance" %in% names(variance_df_to_plot) &&
+        pc <= nrow(variance_df_to_plot)) {
+      var_pc <- variance_df_to_plot$ExplainedVariance[pc]
+    }
     p_cmp <- plot_svd_component_means(
       svd_result = svd_res,
       component  = pc,
       palette    = unlist(cfg_shared$colors),
-      title      = paste0("SVD PC", pc, " means – ISMARA activity", 
-                         if (subtract_pc1) " (residual)" else " (full)")
+      title      = paste0("SVD PC", pc, " means – ISMARA activity",
+                         if (subtract_pc1) " (residual)" else " (full)"),
+      variance_explained = var_pc
     )
 
     out_png <- file.path(out_dir, sprintf("SVD_PC%d_means_ISMARA.png", pc))
